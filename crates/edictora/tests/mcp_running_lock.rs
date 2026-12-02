@@ -79,7 +79,8 @@ fn close_and_wait(mut server: Server) -> i32 {
             Instant::now() < deadline,
             "標準入力を閉じても MCP が終わりません"
         );
-        std::thread::sleep(Duration::from_millis(50));
+        // 終了は速いので細かく見る（50 ms ごとだと、2 つの終了待ちだけで 100 ms 近く余計にかかっていた）
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
