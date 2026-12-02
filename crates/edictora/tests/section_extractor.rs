@@ -7,6 +7,7 @@ use edictora::Error;
 use edictora::config::TextSource;
 use edictora::config::section::{extract, extract_source, is_js_whitespace, validate_pattern};
 use edictora::util::utf16_len;
+use regex::Regex;
 use sha2::{Digest, Sha256};
 
 // 期待値は 2026-11-13 の検証スクリプト（push.mjs と同じ切り出し関数）を Bun で実行して得たもの。
@@ -28,136 +29,278 @@ fn source(name: &str, start: &str, end: &str) -> TextSource {
     }
 }
 
-#[test]
-fn extract_replace_translatorの日本語説明が検証済みの切り出しと一致する() {
-    let text = extract_source(&source("store-listing.txt", "^■ 説明", "^■ カテゴリ")).unwrap();
-
-    assert_eq!(utf16_len(&text), 1492);
-    assert_eq!(sha256(&text), JA_SHA256);
-    assert!(
-        text.starts_with("お好みのクラウド LLM を使って、表示中の Web ページをその場で置換翻訳す")
-    );
+fn ja_listing() -> String {
+    extract_source(&source("store-listing.txt", "^■ 説明", "^■ カテゴリ")).unwrap()
 }
 
-#[test]
-fn extract_replace_translatorの英語説明が検証済みの切り出しと一致する() {
-    let text = extract_source(&source(
+fn en_listing() -> String {
+    extract_source(&source(
         "store-listing.en.txt",
         "^■ Description",
         "^■ Category",
     ))
-    .unwrap();
-
-    assert_eq!(utf16_len(&text), 3172);
-    assert_eq!(sha256(&text), EN_SHA256);
-    assert!(text.starts_with("Translate the web page you are viewing i"));
+    .unwrap()
 }
 
-#[test]
-fn extract_crlfのファイルでも同じ結果になる() {
-    let lf = std::fs::read_to_string(fixture("store-listing.txt"))
-        .unwrap()
-        .replace("\r\n", "\n");
-    let crlf = lf.replace('\n', "\r\n");
-
-    let text = extract(&crlf, Some("^■ 説明"), Some("^■ カテゴリ"), "正本").unwrap();
-
-    assert_eq!(sha256(&text), JA_SHA256);
-    assert!(!text.contains('\r'));
-}
-
-#[test]
-fn extract_見出しの次から終端見出しの手前までを前後の空行を除いて返す() {
-    let src = "■ 概要\n短い\n■ 説明\n\n\n  一行目\n二行目  \n\n■ カテゴリ\n仕事効率化\n";
-
-    let text = extract(src, Some("^■ 説明"), Some("^■ カテゴリ"), "正本").unwrap();
-
-    // 先頭は空行だけを落とし行頭の空白は残す。末尾の空白・空行は落とす。
-    assert_eq!(text, "  一行目\n二行目");
-}
-
-#[test]
-fn extract_末尾の全角空白もjsの空白として落とす() {
-    // 全角空白（U+3000）と NBSP（U+00A0）は JS の \s に含まれる
-    let src = "■ A\n本文\u{3000}\u{00A0}\n■ B";
-    let text = extract(src, Some("^■ A"), Some("^■ B"), "正本").unwrap();
-    assert_eq!(text, "本文");
-}
-
-#[test]
-fn extract_終端見出しは開始見出しより後ろだけを探す() {
-    let text = extract(
-        "■ B\n前\n■ A\n本文\n■ B\n後",
-        Some("^■ A"),
-        Some("^■ B"),
-        "正本",
+/// 正規表現として壊れたパターンの、読込時のエラー文
+fn invalid_pattern_message(name: &str, pattern: &str) -> String {
+    let error = Regex::new(pattern).unwrap_err();
+    format!(
+        "{name} の正規表現が正しくありません: {pattern}（{error}）。先読み・後読み・後方参照は使えません"
     )
-    .unwrap();
-    assert_eq!(text, "本文");
 }
 
-#[test]
-fn extract_開始見出しが無ければ例外() {
-    let m = config_err(extract(
-        "本文",
-        Some("^■ 説明"),
-        Some("^■ カテゴリ"),
-        "正本",
-    ));
-    assert!(m.contains("開始見出し"));
+// ───────── extract_source（実フィクスチャ） ─────────
+
+mod extract_source {
+    use super::*;
+
+    #[test]
+    fn 日本語説明の文字数が検証済みの切り出しと一致する() {
+        assert_eq!(utf16_len(&ja_listing()), 1492);
+    }
+
+    #[test]
+    fn 日本語説明のダイジェストが検証済みの切り出しと一致する() {
+        assert_eq!(sha256(&ja_listing()), JA_SHA256);
+    }
+
+    #[test]
+    fn 日本語説明は見出しの次の行から始まる() {
+        assert!(
+            ja_listing().starts_with(
+                "お好みのクラウド LLM を使って、表示中の Web ページをその場で置換翻訳す"
+            )
+        );
+    }
+
+    #[test]
+    fn 英語説明の文字数が検証済みの切り出しと一致する() {
+        assert_eq!(utf16_len(&en_listing()), 3172);
+    }
+
+    #[test]
+    fn 英語説明のダイジェストが検証済みの切り出しと一致する() {
+        assert_eq!(sha256(&en_listing()), EN_SHA256);
+    }
+
+    #[test]
+    fn 英語説明は見出しの次の行から始まる() {
+        assert!(en_listing().starts_with("Translate the web page you are viewing i"));
+    }
 }
 
-#[test]
-fn extract_終端見出しが無ければ例外() {
-    let m = config_err(extract(
-        "■ 説明\n本文",
-        Some("^■ 説明"),
-        Some("^■ カテゴリ"),
-        "正本",
-    ));
-    assert!(m.contains("終端見出し"));
+// ───────── extract ─────────
+
+mod extract {
+    use super::*;
+
+    #[test]
+    fn crlfのファイルでも同じ結果になる() {
+        let lf = std::fs::read_to_string(fixture("store-listing.txt"))
+            .unwrap()
+            .replace("\r\n", "\n");
+        let crlf = lf.replace('\n', "\r\n");
+
+        let text = extract(&crlf, Some("^■ 説明"), Some("^■ カテゴリ"), "正本").unwrap();
+
+        assert_eq!(sha256(&text), JA_SHA256);
+    }
+
+    #[test]
+    fn crlfのファイルから改行のcrは残らない() {
+        let lf = std::fs::read_to_string(fixture("store-listing.txt"))
+            .unwrap()
+            .replace("\r\n", "\n");
+        let crlf = lf.replace('\n', "\r\n");
+
+        let text = extract(&crlf, Some("^■ 説明"), Some("^■ カテゴリ"), "正本").unwrap();
+
+        assert!(!text.contains('\r'));
+    }
+
+    #[test]
+    fn 見出しの次から終端見出しの手前までを前後の空行を除いて返す() {
+        let src = "■ 概要\n短い\n■ 説明\n\n\n  一行目\n二行目  \n\n■ カテゴリ\n仕事効率化\n";
+
+        let text = extract(src, Some("^■ 説明"), Some("^■ カテゴリ"), "正本").unwrap();
+
+        // 先頭は空行だけを落とし行頭の空白は残す。末尾の空白・空行は落とす。
+        assert_eq!(text, "  一行目\n二行目");
+    }
+
+    #[test]
+    fn 末尾の全角空白もjsの空白として落とす() {
+        // 全角空白（U+3000）と NBSP（U+00A0）は JS の \s に含まれる
+        let src = "■ A\n本文\u{3000}\u{00A0}\n■ B";
+        let text = extract(src, Some("^■ A"), Some("^■ B"), "正本").unwrap();
+        assert_eq!(text, "本文");
+    }
+
+    #[test]
+    fn 終端見出しは開始見出しより後ろだけを探す() {
+        let text = extract(
+            "■ B\n前\n■ A\n本文\n■ B\n後",
+            Some("^■ A"),
+            Some("^■ B"),
+            "正本",
+        )
+        .unwrap();
+        assert_eq!(text, "本文");
+    }
+
+    #[test]
+    fn 開始見出しが無ければ誤り() {
+        assert_eq!(
+            config_err(extract(
+                "本文",
+                Some("^■ 説明"),
+                Some("^■ カテゴリ"),
+                "正本"
+            )),
+            "開始見出し（^■ 説明）が見つかりません: 正本"
+        );
+    }
+
+    #[test]
+    fn 終端見出しが無ければ誤り() {
+        assert_eq!(
+            config_err(extract(
+                "■ 説明\n本文",
+                Some("^■ 説明"),
+                Some("^■ カテゴリ"),
+                "正本"
+            )),
+            "終端見出し（^■ カテゴリ）が開始見出しより後に見つかりません: 正本"
+        );
+    }
+
+    #[test]
+    fn 区間指定なしはファイル全体を同じ規則で整える() {
+        let text = extract("\r\n\r\n本文1\r\n本文2\r\n\r\n", None, None, "正本").unwrap();
+        assert_eq!(text, "本文1\n本文2");
+    }
+
+    #[test]
+    fn 区間指定が開始だけなら誤り() {
+        assert_eq!(
+            config_err(extract("本文", Some("^■ 説明"), None, "正本")),
+            "sectionStart と sectionEnd は両方指定してください: 正本"
+        );
+    }
+
+    #[test]
+    fn 区間指定が終端だけなら誤り() {
+        assert_eq!(
+            config_err(extract("本文", None, Some("^■ カテゴリ"), "正本")),
+            "sectionStart と sectionEnd は両方指定してください: 正本"
+        );
+    }
+
+    #[test]
+    fn 開始の正規表現が壊れていればsection_startとして報告する() {
+        assert_eq!(
+            config_err(extract("本文", Some("(["), Some("^■"), "正本")),
+            invalid_pattern_message("sectionStart", "([")
+        );
+    }
+
+    #[test]
+    fn 終端の正規表現が壊れていればsection_endとして報告する() {
+        assert_eq!(
+            config_err(extract("■ 説明\n本文", Some("^■"), Some("(["), "正本")),
+            invalid_pattern_message("sectionEnd", "([")
+        );
+    }
+
+    #[test]
+    fn 両方壊れていれば開始を先に報告する() {
+        assert_eq!(
+            config_err(extract("本文", Some("(["), Some("(["), "正本")),
+            invalid_pattern_message("sectionStart", "([")
+        );
+    }
 }
 
-#[test]
-fn extract_区間指定なしはファイル全体を同じ規則で整える() {
-    let text = extract("\r\n\r\n本文1\r\n本文2\r\n\r\n", None, None, "正本").unwrap();
-    assert_eq!(text, "本文1\n本文2");
-}
+// ───────── validate_pattern ─────────
 
-#[test]
-fn extract_区間指定が片方だけなら例外() {
-    config_err(extract("本文", Some("^■ 説明"), None, "正本"));
-}
+mod validate_pattern {
+    use super::*;
 
-#[test]
-fn validate_pattern_壊れた正規表現は例外() {
-    assert!(matches!(
-        validate_pattern("([", "sectionStart"),
-        Err(Error::Config(_))
-    ));
-}
+    #[test]
+    fn 行頭の見出しパターンは通る() {
+        assert!(validate_pattern("^■ 説明", "sectionStart").is_ok());
+    }
 
-#[test]
-fn is_js_whitespace_jsの空白定義に合わせる() {
-    assert!(is_js_whitespace('\u{3000}'));
-    assert!(is_js_whitespace('\u{FEFF}'));
-    assert!(is_js_whitespace('\u{2005}'));
-    // .NET / Rust では空白だが JS の \s ではない
-    assert!(!is_js_whitespace('\u{0085}'));
-    assert!(!is_js_whitespace('a'));
-}
+    #[test]
+    fn 空のパターンは通る() {
+        assert!(validate_pattern("", "sectionStart").is_ok());
+    }
 
-// ───────── Rust 版で足したもの ─────────
+    #[test]
+    fn 壊れた正規表現は誤り() {
+        assert_eq!(
+            config_err(validate_pattern("([", "sectionStart")),
+            invalid_pattern_message("sectionStart", "([")
+        );
+    }
 
-#[test]
-fn validate_pattern_先読みや後方参照はrustのregexでは使えない() {
     // README / DESIGN.md に書いた制約を確かめる（.NET では使えた構文）
-    assert!(matches!(
-        validate_pattern("^■ 説明(?=$)", "sectionStart"),
-        Err(Error::Config(_))
-    ));
-    assert!(matches!(
-        validate_pattern(r"^(■)\1", "sectionStart"),
-        Err(Error::Config(_))
-    ));
+    macro_rules! unsupported {
+        ($($name:ident: $pattern:expr,)*) => {$(
+            #[test]
+            fn $name() {
+                assert_eq!(
+                    config_err(validate_pattern($pattern, "sectionStart")),
+                    invalid_pattern_message("sectionStart", $pattern)
+                );
+            }
+        )*};
+    }
+
+    unsupported! {
+        先読みは使えない: "^■ 説明(?=$)",
+        否定の先読みは使えない: "^■ (?!説明)",
+        後読みは使えない: "(?<=■ )説明",
+        後方参照は使えない: r"^(■)\1",
+    }
+
+    #[test]
+    fn エラーの種類はconfigだけ() {
+        assert!(matches!(
+            validate_pattern("([", "sectionStart"),
+            Err(Error::Config(_))
+        ));
+    }
+}
+
+// ───────── is_js_whitespace ─────────
+
+mod is_js_whitespace {
+    use super::*;
+
+    #[test]
+    fn 全角空白は空白() {
+        assert!(is_js_whitespace('\u{3000}'));
+    }
+
+    #[test]
+    fn bomは空白() {
+        assert!(is_js_whitespace('\u{FEFF}'));
+    }
+
+    #[test]
+    fn 範囲の中のen_spaceは空白() {
+        assert!(is_js_whitespace('\u{2005}'));
+    }
+
+    #[test]
+    fn next_lineはnetやrustでは空白だがjsでは空白でない() {
+        assert!(!is_js_whitespace('\u{0085}'));
+    }
+
+    #[test]
+    fn 通常の文字は空白でない() {
+        assert!(!is_js_whitespace('a'));
+    }
 }
