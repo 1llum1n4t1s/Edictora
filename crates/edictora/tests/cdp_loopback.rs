@@ -65,7 +65,7 @@ fn 応答待ちの間に届いたイベントを受け取れる() {
             &mut ws,
             json!({ "method": "Page.loadEventFired", "params": { "timestamp": 1 }, "sessionId": "S1" }),
         );
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(30));
         send_json(&mut ws, json!({ "id": id, "result": { "ok": true } }));
         // エラー応答も確かめる
         let cmd = read_command(&mut ws).unwrap();
@@ -113,7 +113,7 @@ fn 分割して遅れて届く大きなメッセージを組み立てられる()
         for chunk in frame.chunks(256 * 1024) {
             stream.write_all(chunk).unwrap();
             stream.flush().unwrap();
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(5));
         }
         drain(ws);
     });
@@ -211,7 +211,7 @@ fn 遷移はload_event_firedを待って終わる() {
                     &mut ws,
                     json!({ "method": "Page.loadEventFired", "params": {}, "sessionId": "OTHER" }),
                 );
-                std::thread::sleep(Duration::from_millis(100));
+                std::thread::sleep(Duration::from_millis(30));
                 send_json(
                     &mut ws,
                     json!({ "method": "Page.loadEventFired", "params": {}, "sessionId": "S1" }),
@@ -238,7 +238,7 @@ fn 中断されたら応答待ちをやめる() {
     let cancel = CancelToken::new();
     let c2 = cancel.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(50));
         c2.cancel();
     });
     let started = Instant::now();
@@ -397,4 +397,277 @@ fn ホバーはマウス移動だけでクリックしない() {
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0]["params"]["type"], "mouseMoved");
     assert_eq!(seen[0]["params"]["x"], 10.0);
+}
+
+// ───────── CdpClient: 接続 ─────────
+
+#[test]
+fn 解釈できないurlには接続しない() {
+    let e = CdpClient::connect("not a url").err();
+    assert_eq!(
+        e,
+        Some(Error::Cdp(
+            "WebSocket の URL が正しくありません: not a url".to_string()
+        ))
+    );
+}
+
+#[test]
+fn ws以外のurlには接続しない() {
+    let e = CdpClient::connect("wss://127.0.0.1:1/devtools/browser/x").err();
+    assert_eq!(
+        e,
+        Some(Error::Cdp(
+            "ws:// 以外の接続先には接続しません: wss://127.0.0.1:1/devtools/browser/x".to_string()
+        ))
+    );
+}
+
+#[test]
+fn websocketの握手に失敗すれば接続できない() {
+    // 接続は受けるが、WebSocket の握手をせずに閉じる
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || drop(listener.accept().unwrap()));
+    let e = CdpClient::connect(&format!("ws://127.0.0.1:{port}/devtools/browser/x")).err();
+    server.join().unwrap();
+    assert!(
+        matches!(&e, Some(Error::Cdp(m)) if m.starts_with("CDP の WebSocket 接続に失敗しました")),
+        "{e:?}"
+    );
+}
+
+// ───────── CdpClient: コマンドの送受信 ─────────
+
+/// 受け取ったコマンドのすべてに、`result` を返す偽サーバー
+fn answer_all(result: Value) -> (String, JoinHandle<()>) {
+    fake_server(move |mut ws| {
+        while let Some(cmd) = read_command(&mut ws) {
+            send_json(&mut ws, json!({ "id": cmd["id"], "result": result }));
+        }
+    })
+}
+
+#[test]
+fn コマンドにparamsとsession_idを載せて送る() {
+    let (seen_tx, seen_rx) = std::sync::mpsc::channel();
+    let (url, server) = fake_server(move |mut ws| {
+        let cmd = read_command(&mut ws).unwrap();
+        seen_tx.send(cmd.clone()).unwrap();
+        send_json(&mut ws, json!({ "id": cmd["id"], "result": {} }));
+        drain(ws);
+    });
+    let client = CdpClient::connect(&url).unwrap();
+    client
+        .send(
+            "Test.params",
+            Some(json!({ "a": 1 })),
+            Some("S9"),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+    client.close();
+    server.join().unwrap();
+    assert_eq!(
+        seen_rx.recv().unwrap(),
+        json!({ "id": 1, "method": "Test.params", "params": { "a": 1 }, "sessionId": "S9" })
+    );
+}
+
+#[test]
+fn 応答にresultが無ければnullを返す() {
+    let (url, server) = fake_server(|mut ws| {
+        let cmd = read_command(&mut ws).unwrap();
+        send_json(&mut ws, json!({ "id": cmd["id"] }));
+        drain(ws);
+    });
+    let client = CdpClient::connect(&url).unwrap();
+    let r = client.send("Test.empty", None, None, Duration::from_secs(5));
+    assert_eq!(r, Ok(Value::Null));
+    client.close();
+    server.join().unwrap();
+}
+
+#[test]
+fn エラー応答にmessageが無ければエラー全体を文にする() {
+    let (url, server) = fake_server(|mut ws| {
+        let cmd = read_command(&mut ws).unwrap();
+        send_json(&mut ws, json!({ "id": cmd["id"], "error": { "code": -1 } }));
+        drain(ws);
+    });
+    let client = CdpClient::connect(&url).unwrap();
+    let r = client.send("Test.fail", None, None, Duration::from_secs(5));
+    assert_eq!(r, Err(Error::Cdp(r#"{"code":-1}"#.to_string())));
+    client.close();
+    server.join().unwrap();
+}
+
+#[test]
+fn 応答が時間内に届かなければtimeoutにする() {
+    let (url, server) = fake_server(|mut ws| {
+        let _ = read_command(&mut ws);
+        drain(ws);
+    });
+    let client = CdpClient::connect(&url).unwrap();
+    let r = client.send("Test.never", None, None, Duration::from_millis(100));
+    assert_eq!(
+        r,
+        Err(Error::Timeout(
+            "CDP コマンド Test.never の応答待ちがタイムアウトまたはキャンセルされました"
+                .to_string()
+        ))
+    );
+    client.close();
+    server.join().unwrap();
+}
+
+#[test]
+fn 解釈できないメッセージと未知のidの応答は無視して続ける() {
+    let (url, server) = fake_server(|mut ws| {
+        let cmd = read_command(&mut ws).unwrap();
+        ws.send(Message::text("not json")).unwrap();
+        send_json(&mut ws, json!({ "id": 999, "result": { "stray": true } }));
+        send_json(
+            &mut ws,
+            json!({ "id": cmd["id"], "result": { "ok": true } }),
+        );
+        drain(ws);
+    });
+    let client = CdpClient::connect(&url).unwrap();
+    let r = client.send("Test.noise", None, None, Duration::from_secs(5));
+    assert_eq!(r, Ok(json!({ "ok": true })));
+    client.close();
+    server.join().unwrap();
+}
+
+#[test]
+fn バイナリフレームで届いた応答も読める() {
+    let (url, server) = fake_server(|mut ws| {
+        let cmd = read_command(&mut ws).unwrap();
+        let body = json!({ "id": cmd["id"], "result": { "ok": true } }).to_string();
+        ws.send(Message::Binary(body.into_bytes().into())).unwrap();
+        drain(ws);
+    });
+    let client = CdpClient::connect(&url).unwrap();
+    let r = client.send("Test.binary", None, None, Duration::from_secs(5));
+    assert_eq!(r, Ok(json!({ "ok": true })));
+    client.close();
+    server.join().unwrap();
+}
+
+#[test]
+fn pingにはpongで返す() {
+    let (pong_tx, pong_rx) = std::sync::mpsc::channel();
+    let (url, server) = fake_server(move |mut ws| {
+        ws.send(Message::Ping(b"x".as_slice().into())).unwrap();
+        // コマンドは送られてこない。クライアントが自分で Pong を返すのを待つ
+        loop {
+            match ws.read() {
+                Ok(Message::Pong(p)) => {
+                    pong_tx.send(p.to_vec()).unwrap();
+                    break;
+                }
+                Ok(_) => continue,
+                Err(_) => return,
+            }
+        }
+        drain(ws);
+    });
+    let client = CdpClient::connect(&url).unwrap();
+    assert_eq!(
+        pong_rx.recv_timeout(Duration::from_secs(5)),
+        Ok(b"x".to_vec())
+    );
+    client.close();
+    server.join().unwrap();
+}
+
+#[test]
+fn 相手がcloseを送れば切断として応答待ちを失敗させる() {
+    let (url, server) = fake_server(|mut ws| {
+        let _ = read_command(&mut ws);
+        ws.close(None).unwrap();
+        drain(ws);
+    });
+    let client = CdpClient::connect(&url).unwrap();
+    let r = client.send("Test.closing", None, None, Duration::from_secs(20));
+    assert_eq!(r, Err(Error::Cdp("CDP 接続が閉じられました".to_string())));
+    client.close();
+    server.join().unwrap();
+}
+
+#[test]
+fn closeは何度呼んでもよく_閉じた後のコマンドは失敗する() {
+    let (url, server) = answer_all(json!({}));
+    let client = CdpClient::connect(&url).unwrap();
+    client.close();
+    client.close();
+    server.join().unwrap();
+    let r = client.send("Test.after", None, None, Duration::from_secs(1));
+    assert_eq!(r, Err(Error::Cdp("CDP 接続が閉じられました".to_string())));
+    assert!(!client.is_connected());
+}
+
+// ───────── CdpClient: イベントの購読 ─────────
+
+#[test]
+fn 購読は条件に合うイベントだけを受け取り_無ければ時間切れでnone() {
+    let (url, server) = fake_server(|mut ws| {
+        let cmd = read_command(&mut ws).unwrap();
+        send_json(
+            &mut ws,
+            json!({ "method": "Test.other", "params": {}, "sessionId": "S1" }),
+        );
+        send_json(
+            &mut ws,
+            json!({ "method": "Test.wanted", "params": { "n": 1 } }),
+        );
+        send_json(&mut ws, json!({ "id": cmd["id"], "result": {} }));
+        drain(ws);
+    });
+    let client = CdpClient::connect(&url).unwrap();
+    let sub = client.subscribe(|e| e.method == "Test.wanted");
+    client
+        .send("Test.go", None, None, Duration::from_secs(5))
+        .unwrap();
+    let first = sub.recv(Duration::from_secs(1), None);
+    let second = sub.recv(Duration::from_millis(50), None);
+    client.close();
+    server.join().unwrap();
+    assert_eq!(
+        first,
+        Ok(Some(edictora::cdp::CdpEvent {
+            method: "Test.wanted".to_string(),
+            params: json!({ "n": 1 }),
+            session_id: None,
+        }))
+    );
+    assert_eq!(second, Ok(None));
+}
+
+#[test]
+fn 切断されたら購読の待ちは失敗する() {
+    let (url, server) = fake_server(|mut ws| {
+        let _ = read_command(&mut ws);
+        let _ = ws.get_mut().shutdown(std::net::Shutdown::Both);
+    });
+    let client = CdpClient::connect(&url).unwrap();
+    let sub = client.subscribe(|_| true);
+    let _ = client.send("Test.drop", None, None, Duration::from_secs(5));
+    server.join().unwrap();
+    let r = sub.recv(Duration::from_secs(5), None);
+    assert_eq!(r, Err(Error::Cdp("CDP 接続が閉じられました".to_string())));
+}
+
+#[test]
+fn 購読の待ちは中断の合図で抜ける() {
+    let (url, server) = answer_all(json!({}));
+    let client = CdpClient::connect(&url).unwrap();
+    let sub = client.subscribe(|_| true);
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let r = sub.recv(Duration::from_secs(20), Some(&cancel));
+    assert_eq!(r, Err(Error::Cancelled));
+    client.close();
+    server.join().unwrap();
 }

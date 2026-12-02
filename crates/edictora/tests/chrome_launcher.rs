@@ -84,6 +84,155 @@ fn find_chromeはパニックせず見つかれば実在するファイルを返
     }
 }
 
+// ───────── 起動と接続（Chrome は起動しない。偽の DevTools と、すぐ終わるスクリプトだけを使う） ─────────
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::thread::JoinHandle;
+
+use edictora::Error;
+use edictora::cancel::CancelToken;
+use edictora::chrome::launch_or_attach;
+
+/// `/json/version` に、指定のパスのブラウザ URL を 1 回返す偽の DevTools
+fn serve_devtools(browser_path: &str) -> (u16, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let body = format!(r#"{{ "webSocketDebuggerUrl": "ws://127.0.0.1:{port}{browser_path}" }}"#);
+    let handle = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 4096];
+        let _ = stream.read(&mut buf).unwrap();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(response.as_bytes()).unwrap();
+    });
+    (port, handle)
+}
+
+fn options(profile: &std::path::Path, chrome_path: PathBuf) -> ChromeLaunchOptions {
+    ChromeLaunchOptions {
+        chrome_path,
+        user_data_dir: profile.to_path_buf(),
+        start_url: START_URL.to_string(),
+        headless: true,
+    }
+}
+
+/// 起動できない chrome.exe の代わり（存在しないパス）
+fn missing_chrome(dir: &std::path::Path) -> PathBuf {
+    dir.join("no-such-chrome.exe")
+}
+
+/// 起動してすぐ終わる chrome.exe の代わり（引数は読まない）
+fn exiting_chrome(dir: &std::path::Path) -> PathBuf {
+    let script = dir.join("exits-at-once.cmd");
+    std::fs::write(&script, "@exit /b 0\r\n").unwrap();
+    script
+}
+
+#[test]
+fn 同じプロファイルのchromeが開いていれば接続し起動しない() {
+    let dir = fresh_profile("attach");
+    let (port, server) = serve_devtools("/devtools/browser/abc-123");
+    std::fs::write(
+        dir.join("DevToolsActivePort"),
+        format!("{port}\n/devtools/browser/abc-123\n"),
+    )
+    .unwrap();
+    // 起動を試みれば失敗する chrome_path を渡す（接続できれば使われない）
+    let chrome = launch_or_attach(&options(&dir, missing_chrome(&dir)), &CancelToken::new())
+        .expect("既存の Chrome に接続できる");
+    server.join().unwrap();
+    assert_eq!(
+        (chrome.browser_ws_url(), chrome.owned_by_tool()),
+        (
+            format!("ws://127.0.0.1:{port}/devtools/browser/abc-123").as_str(),
+            false
+        )
+    );
+}
+
+#[test]
+fn ポートファイルのパスが違えば別のchromeとみなして起動を試みる() {
+    let dir = fresh_profile("other-chrome");
+    let (port, server) = serve_devtools("/devtools/browser/abc-123");
+    std::fs::write(
+        dir.join("DevToolsActivePort"),
+        format!("{port}\n/devtools/browser/other\n"),
+    )
+    .unwrap();
+    let e = launch_or_attach(&options(&dir, missing_chrome(&dir)), &CancelToken::new())
+        .err()
+        .unwrap();
+    server.join().unwrap();
+    assert!(
+        matches!(&e, Error::Io(m) if m.starts_with("Chrome の起動に失敗しました")),
+        "{e:?}"
+    );
+}
+
+#[test]
+fn ポートファイルが読めなければ接続せず起動を試みる() {
+    let dir = fresh_profile("bad-port-file");
+    std::fs::write(dir.join("DevToolsActivePort"), "not a port\n").unwrap();
+    let e = launch_or_attach(&options(&dir, missing_chrome(&dir)), &CancelToken::new())
+        .err()
+        .unwrap();
+    assert!(
+        matches!(&e, Error::Io(m) if m.starts_with("Chrome の起動に失敗しました")),
+        "{e:?}"
+    );
+}
+
+#[test]
+fn 起動できなければ失敗し_プロファイルは残す() {
+    let dir = fresh_profile("spawn-fails");
+    let chrome_path = missing_chrome(&dir);
+    let e = launch_or_attach(&options(&dir, chrome_path.clone()), &CancelToken::new())
+        .err()
+        .unwrap();
+    assert!(
+        matches!(&e, Error::Io(m) if m.starts_with(&format!(
+            "Chrome の起動に失敗しました: {}（",
+            chrome_path.display()
+        ))),
+        "{e:?}"
+    );
+    assert!(
+        dir.join("Local State").is_file(),
+        "起動前に Local State を準備する"
+    );
+}
+
+#[test]
+fn 起動直後に終了したら案内つきの失敗にする() {
+    let dir = fresh_profile("exits");
+    let e = launch_or_attach(&options(&dir, exiting_chrome(&dir)), &CancelToken::new())
+        .err()
+        .unwrap();
+    assert_eq!(
+        e,
+        Error::Io(
+            "Chrome が起動直後に終了しました。同じプロファイルの Chrome がデバッグポートなしで開いている可能性があります。そのウィンドウを閉じてから再実行してください。"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn 中断されていれば起動後の待ちを抜けてcancelledを返す() {
+    let dir = fresh_profile("cancelled");
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let e = launch_or_attach(&options(&dir, exiting_chrome(&dir)), &cancel)
+        .err()
+        .unwrap();
+    assert_eq!(e, Error::Cancelled);
+}
+
 // ───────── Local State のシード（Windows アカウントのロック防止） ─────────
 
 /// テストごとに別の空ディレクトリを cargo のテスト用領域に作る（実プロファイルには触れない）
