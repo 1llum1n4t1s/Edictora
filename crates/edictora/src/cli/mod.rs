@@ -1020,3 +1020,477 @@ fn indent(text: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::images::CurrentImage;
+    use crate::listing::{ExpectedLocale, FieldValues, LocaleSnapshot};
+    use crate::privacy::{ExpectedPrivacy, ExpectedRemoteCode, PrivacyReading};
+    use crate::services::SlotReading;
+
+    /// Chrome を開いてはいけないテストで渡す関数（呼ばれたら失敗させる）
+    fn no_browser(_: &DashboardBrowserOptions, _: &CancelToken) -> Result<DashboardBrowser> {
+        panic!("このテストでは Chrome を開いてはいけません");
+    }
+
+    /// 表示用の関数を、書き込み先を差し替えた CliApp で呼び、(戻り値, 標準出力) を返す。保存先は使わない
+    fn print_with<R>(print: impl FnOnce(&CliApp) -> R) -> (R, String) {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let opener: &BrowserOpener = &no_browser;
+        let result = {
+            let app = CliApp::new(
+                &mut out,
+                &mut err,
+                AppPaths::new("unused", "unused"),
+                opener,
+            );
+            print(&app)
+        };
+        (result, String::from_utf8(out).unwrap())
+    }
+
+    fn values(pairs: &[(ListingField, &str)]) -> FieldValues {
+        pairs.iter().map(|(f, v)| (*f, v.to_string())).collect()
+    }
+
+    fn expected_with(locales: Vec<ExpectedLocale>) -> ExpectedItem {
+        ExpectedItem {
+            item_id: "abcdefghijklmnopabcdefghijklmnop".to_string(),
+            display_name: "テスト".to_string(),
+            locales,
+            category: None,
+            images: None,
+            privacy: None,
+        }
+    }
+
+    fn item_snapshot(locales: Vec<LocaleSnapshot>) -> ItemSnapshot {
+        ItemSnapshot {
+            item_id: "abcdefghijklmnopabcdefghijklmnop".to_string(),
+            status_text: None,
+            available_locales: Vec::new(),
+            locales,
+            category: None,
+            error: None,
+        }
+    }
+
+    mod print_pulled_text {
+        use super::*;
+
+        fn print(expected: &ExpectedItem, snapshot: &ItemSnapshot) -> (bool, String) {
+            print_with(|app| app.print_pulled_text(expected, snapshot))
+        }
+
+        #[test]
+        fn アイテム全体の読み出し失敗() {
+            let expected = expected_with(vec![]);
+            let mut snapshot = item_snapshot(vec![]);
+            snapshot.error = Some("開けません".to_string());
+
+            let (failed, output) = print(&expected, &snapshot);
+
+            assert_eq!((failed, output.as_str()), (true, "  エラー: 開けません\n"));
+        }
+
+        #[test]
+        fn 説明は文字数つきの見出しでそのほかの欄は見出しだけ() {
+            let expected = expected_with(vec![ExpectedLocale::new(
+                "ja",
+                values(&[
+                    (ListingField::Description, "x"),
+                    (ListingField::OfficialUrl, "x"),
+                ]),
+            )]);
+            let snapshot = item_snapshot(vec![LocaleSnapshot::ok(
+                "ja",
+                values(&[
+                    (ListingField::Description, "日本語"),
+                    (ListingField::OfficialUrl, "https://example.com/"),
+                ]),
+            )]);
+
+            let (failed, output) = print(&expected, &snapshot);
+
+            assert_eq!(
+                (failed, output.as_str()),
+                (
+                    false,
+                    "-- [ja] 説明（3 文字）\n日本語\n-- [ja] 公式 URL\nhttps://example.com/\n"
+                )
+            );
+        }
+
+        #[test]
+        fn 読み出した値に欄が無ければ空の本文を出す() {
+            let expected = expected_with(vec![ExpectedLocale::new(
+                "ja",
+                values(&[(ListingField::SupportUrl, "x")]),
+            )]);
+            let snapshot = item_snapshot(vec![LocaleSnapshot::ok("ja", values(&[]))]);
+
+            let (failed, output) = print(&expected, &snapshot);
+
+            assert_eq!(
+                (failed, output.as_str()),
+                (false, "-- [ja] サポート URL\n\n")
+            );
+        }
+
+        #[test]
+        fn ロケールが読み出し結果に無ければ読み出せなかったと出す() {
+            let expected = expected_with(vec![ExpectedLocale::new(
+                "ja",
+                values(&[(ListingField::OfficialUrl, "x")]),
+            )]);
+            let snapshot = item_snapshot(vec![]);
+
+            let (failed, output) = print(&expected, &snapshot);
+
+            assert_eq!(
+                (failed, output.as_str()),
+                (true, "-- [ja] エラー: 読み出せませんでした\n")
+            );
+        }
+
+        #[test]
+        fn ロケールの読み出しが失敗していればその理由を出す() {
+            let expected = expected_with(vec![ExpectedLocale::new(
+                "ja",
+                values(&[(ListingField::OfficialUrl, "x")]),
+            )]);
+            let snapshot = item_snapshot(vec![LocaleSnapshot::failed("ja", "タイムアウト")]);
+
+            let (failed, output) = print(&expected, &snapshot);
+
+            assert_eq!(
+                (failed, output.as_str()),
+                (true, "-- [ja] エラー: タイムアウト\n")
+            );
+        }
+
+        #[test]
+        fn ロケールの失敗は次のロケールの表示を止めない() {
+            let expected = expected_with(vec![
+                ExpectedLocale::new("ja", values(&[(ListingField::OfficialUrl, "x")])),
+                ExpectedLocale::new("en", values(&[(ListingField::OfficialUrl, "x")])),
+            ]);
+            let snapshot = item_snapshot(vec![
+                LocaleSnapshot::failed("ja", "x"),
+                LocaleSnapshot::ok("en", values(&[(ListingField::OfficialUrl, "u")])),
+            ]);
+
+            let (failed, output) = print(&expected, &snapshot);
+
+            assert_eq!(
+                (failed, output.as_str()),
+                (true, "-- [ja] エラー: x\n-- [en] 公式 URL\nu\n")
+            );
+        }
+
+        #[test]
+        fn カテゴリは全言語共通でロケールの後に1回出す() {
+            let expected = expected_with(vec![ExpectedLocale::new(
+                "ja",
+                values(&[(ListingField::OfficialUrl, "x")]),
+            )]);
+            let mut snapshot = item_snapshot(vec![LocaleSnapshot::ok(
+                "ja",
+                values(&[(ListingField::OfficialUrl, "u")]),
+            )]);
+            snapshot.category = Some(Ok("未知の値".to_string()));
+
+            let (failed, output) = print(&expected, &snapshot);
+
+            assert_eq!(
+                (failed, output.as_str()),
+                (false, "-- [ja] 公式 URL\nu\n-- カテゴリ\n未知の値\n")
+            );
+        }
+
+        #[test]
+        fn カテゴリの読み出し失敗は失敗として数える() {
+            let expected = expected_with(vec![]);
+            let mut snapshot = item_snapshot(vec![]);
+            snapshot.category = Some(Err("見つかりません".to_string()));
+
+            let (failed, output) = print(&expected, &snapshot);
+
+            assert_eq!(
+                (failed, output.as_str()),
+                (true, "-- カテゴリ エラー: 見つかりません\n")
+            );
+        }
+    }
+
+    mod print_pulled_images {
+        use super::*;
+
+        fn snapshot(slots: Vec<SlotReading>) -> ImageSnapshot {
+            ImageSnapshot {
+                item_id: "abcdefghijklmnopabcdefghijklmnop".to_string(),
+                status_text: None,
+                available_locales: Vec::new(),
+                slots,
+                error: None,
+            }
+        }
+
+        fn image(alt: &str, hash: std::result::Result<&str, &str>) -> CurrentImage {
+            CurrentImage {
+                alt: alt.to_string(),
+                pixel_sha256: hash.map(str::to_string).map_err(str::to_string),
+            }
+        }
+
+        fn print(snapshot: &ImageSnapshot) -> (bool, String) {
+            print_with(|app| app.print_pulled_images(snapshot))
+        }
+
+        #[test]
+        fn アイテム全体の読み出し失敗() {
+            let mut snapshot = snapshot(vec![]);
+            snapshot.error = Some("開けません".to_string());
+
+            let (failed, output) = print(&snapshot);
+
+            assert_eq!((failed, output.as_str()), (true, "  エラー: 開けません\n"));
+        }
+
+        #[test]
+        fn スロットが無ければ何も出さない() {
+            let (failed, output) = print(&snapshot(vec![]));
+
+            assert_eq!((failed, output.as_str()), (false, ""));
+        }
+
+        #[test]
+        fn 画像は枚数と通し番号とaltと原本のハッシュの先頭12文字を出す() {
+            let reading = SlotReading {
+                slot: ImageSlot::GlobalScreenshots,
+                locale: None,
+                images: Ok(vec![
+                    image("スクリーンショット 1", Ok("0123456789ABCDEF0123")),
+                    image("スクリーンショット 2", Ok("FEDCBA987654")),
+                ]),
+            };
+
+            let (failed, output) = print(&snapshot(vec![reading]));
+
+            assert_eq!(
+                (failed, output.as_str()),
+                (
+                    false,
+                    "-- 全言語向けスクリーンショット（2 枚）\n  1. スクリーンショット 1  0123456789AB\n  2. スクリーンショット 2  FEDCBA987654\n"
+                )
+            );
+        }
+
+        #[test]
+        fn ハッシュが12文字に満たなければそのまま出す() {
+            let reading = SlotReading {
+                slot: ImageSlot::Icon,
+                locale: None,
+                images: Ok(vec![image("アイコン", Ok("ABC"))]),
+            };
+
+            let (_, output) = print(&snapshot(vec![reading]));
+
+            assert_eq!(output, "-- ショップ アイコン（1 枚）\n  1. アイコン  ABC\n");
+        }
+
+        #[test]
+        fn ローカライズ版のスロットはロケールつきの見出しにする() {
+            let reading = SlotReading {
+                slot: ImageSlot::LocalizedScreenshots,
+                locale: Some("ja".to_string()),
+                images: Ok(vec![]),
+            };
+
+            let (failed, output) = print(&snapshot(vec![reading]));
+
+            assert_eq!(
+                (failed, output.as_str()),
+                (false, "-- [ja] ローカライズ版スクリーンショット（0 枚）\n")
+            );
+        }
+
+        #[test]
+        fn スロットの読み出し失敗は理由を出して失敗にする() {
+            let reading = SlotReading {
+                slot: ImageSlot::Marquee,
+                locale: None,
+                images: Err("読めません".to_string()),
+            };
+
+            let (failed, output) = print(&snapshot(vec![reading]));
+
+            assert_eq!(
+                (failed, output.as_str()),
+                (
+                    true,
+                    "-- マーキー プロモーション タイル エラー: 読めません\n"
+                )
+            );
+        }
+
+        #[test]
+        fn ハッシュを作れない画像はハッシュの代わりに理由を出して失敗にする() {
+            let reading = SlotReading {
+                slot: ImageSlot::Icon,
+                locale: None,
+                images: Ok(vec![image("アイコン", Err("デコード失敗"))]),
+            };
+
+            let (failed, output) = print(&snapshot(vec![reading]));
+
+            assert_eq!(
+                (failed, output.as_str()),
+                (
+                    true,
+                    "-- ショップ アイコン（1 枚）\n  1. アイコン  エラー: デコード失敗\n"
+                )
+            );
+        }
+    }
+
+    mod print_pulled_privacy {
+        use super::*;
+
+        fn snapshot(reading: Option<PrivacyReading>, error: Option<&str>) -> PrivacySnapshot {
+            PrivacySnapshot {
+                item_id: "abcdefghijklmnopabcdefghijklmnop".to_string(),
+                status_text: None,
+                reading,
+                error: error.map(str::to_string),
+            }
+        }
+
+        fn expected_item(privacy: Option<ExpectedPrivacy>) -> ExpectedItem {
+            let mut item = expected_with(vec![]);
+            item.privacy = privacy;
+            item
+        }
+
+        fn print(expected: &ExpectedItem, snapshot: &PrivacySnapshot) -> (bool, String) {
+            print_with(|app| app.print_pulled_privacy(expected, snapshot))
+        }
+
+        #[test]
+        fn 読み出し失敗() {
+            let expected = expected_item(Some(ExpectedPrivacy::default()));
+
+            let (failed, output) = print(&expected, &snapshot(None, Some("開けません")));
+
+            assert_eq!((failed, output.as_str()), (true, "  エラー: 開けません\n"));
+        }
+
+        #[test]
+        fn 読み出した値が無ければ何も出さずに失敗にする() {
+            let expected = expected_item(Some(ExpectedPrivacy::default()));
+
+            let (failed, output) = print(&expected, &snapshot(None, None));
+
+            assert_eq!((failed, output.as_str()), (true, ""));
+        }
+
+        #[test]
+        fn 正本にプライバシーの対象が無ければ何も出さずに失敗にする() {
+            let reading = PrivacyReading::default();
+
+            let (failed, output) = print(&expected_item(None), &snapshot(Some(reading), None));
+
+            assert_eq!((failed, output.as_str()), (true, ""));
+        }
+
+        #[test]
+        fn 長い本文の欄は文字数つきの見出しで短い欄は見出しだけ() {
+            let expected = expected_item(Some(ExpectedPrivacy {
+                single_purpose: Some("x".to_string()),
+                policy_url: Some("x".to_string()),
+                ..ExpectedPrivacy::default()
+            }));
+            let reading = PrivacyReading {
+                single_purpose: Some("日本語".to_string()),
+                policy_url: Some("https://example.com/p".to_string()),
+                ..PrivacyReading::default()
+            };
+
+            let (failed, output) = print(&expected, &snapshot(Some(reading), None));
+
+            assert_eq!(
+                (failed, output.as_str()),
+                (
+                    false,
+                    "-- [プライバシー] 単一用途の説明（3 文字）\n日本語\n-- [プライバシー] プライバシー ポリシーの URL\nhttps://example.com/p\n"
+                )
+            );
+        }
+
+        #[test]
+        fn 画面に欄が無ければ比較と同じ文で理由を出して失敗にする() {
+            let expected = expected_item(Some(ExpectedPrivacy {
+                policy_url: Some("x".to_string()),
+                ..ExpectedPrivacy::default()
+            }));
+
+            let (failed, output) =
+                print(&expected, &snapshot(Some(PrivacyReading::default()), None));
+
+            assert_eq!(
+                (failed, output.as_str()),
+                (
+                    true,
+                    "[プライバシー] プライバシー ポリシーの URL: エラー: ダッシュボードの「プライバシー」タブに「プライバシー ポリシーの URL」の欄がありません\n"
+                )
+            );
+        }
+
+        #[test]
+        fn 未対応のリモートコードの欄は理由を出して失敗にする() {
+            let expected = expected_item(Some(ExpectedPrivacy {
+                remote_code: Some(ExpectedRemoteCode {
+                    uses: false,
+                    justification: None,
+                }),
+                ..ExpectedPrivacy::default()
+            }));
+
+            let (failed, output) =
+                print(&expected, &snapshot(Some(PrivacyReading::default()), None));
+
+            assert_eq!(
+                (failed, output.as_str()),
+                (
+                    true,
+                    "[プライバシー] リモートコードの使用: エラー: リモートコードの欄はまだ扱えません（ダッシュボード上の構造を実画面で確認できていないため）\n"
+                )
+            );
+        }
+
+        #[test]
+        fn 設定に無い権限が画面にあれば不整合として出して失敗にする() {
+            let expected = expected_item(Some(ExpectedPrivacy {
+                permissions: Some(vec![("tabs".to_string(), "x".to_string())]),
+                ..ExpectedPrivacy::default()
+            }));
+            let reading = PrivacyReading {
+                screen_permissions: vec!["tabs".to_string(), "storage".to_string()],
+                permissions: [("tabs".to_string(), "タブ用".to_string())].into(),
+                ..PrivacyReading::default()
+            };
+
+            let (failed, output) = print(&expected, &snapshot(Some(reading), None));
+
+            assert_eq!(
+                (failed, output.as_str()),
+                (
+                    true,
+                    "-- [プライバシー] 権限の正当性（tabs）（3 文字）\nタブ用\n[プライバシー] 権限の正当性（storage）: エラー: ダッシュボードに権限「storage」の欄がありますが、設定の privacy.permissions にありません\n"
+                )
+            );
+        }
+    }
+}

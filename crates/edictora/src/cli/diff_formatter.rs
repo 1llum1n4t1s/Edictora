@@ -63,3 +63,236 @@ pub fn format(row: &LocaleComparison) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::listing::FieldComparison;
+
+    fn field(
+        field: ListingField,
+        current: Option<&str>,
+        expected: &str,
+        status: ComparisonStatus,
+    ) -> FieldComparison {
+        FieldComparison {
+            field,
+            expected: expected.to_string(),
+            current: current.map(str::to_string),
+            status,
+        }
+    }
+
+    fn row(fields: Vec<FieldComparison>, error: Option<&str>) -> LocaleComparison {
+        LocaleComparison {
+            item_id: "abcdefghijklmnopabcdefghijklmnop".to_string(),
+            item_name: String::new(),
+            locale: "ja".to_string(),
+            fields,
+            error: error.map(str::to_string),
+        }
+    }
+
+    /// 欄 1 つだけの行を整形する
+    fn format_one(
+        target: ListingField,
+        current: Option<&str>,
+        expected: &str,
+        status: ComparisonStatus,
+    ) -> String {
+        format(&row(vec![field(target, current, expected, status)], None))
+    }
+
+    mod format {
+        use super::*;
+
+        #[test]
+        fn 欄が無い行は空文字列() {
+            assert_eq!(super::super::format(&row(vec![], None)), "");
+        }
+
+        #[test]
+        fn 読み出しエラーの行はエラー文だけで欄を出さない() {
+            let comparison = row(
+                vec![field(
+                    ListingField::OfficialUrl,
+                    Some("a"),
+                    "b",
+                    ComparisonStatus::Different,
+                )],
+                Some("読めません"),
+            );
+
+            assert_eq!(
+                super::super::format(&comparison),
+                "[ja] エラー: 読めません\n"
+            );
+        }
+
+        #[test]
+        fn 一致した欄() {
+            let text = format_one(
+                ListingField::OfficialUrl,
+                Some("a"),
+                "a",
+                ComparisonStatus::Match,
+            );
+
+            assert_eq!(text, "[ja] 公式 URL: 一致\n");
+        }
+
+        #[test]
+        fn 未取得の欄() {
+            let text = format_one(
+                ListingField::HomepageUrl,
+                None,
+                "a",
+                ComparisonStatus::NotFetched,
+            );
+
+            assert_eq!(text, "[ja] ホームページ URL: 未取得\n");
+        }
+
+        #[test]
+        fn 状態がエラーの欄() {
+            let text = format_one(ListingField::SupportUrl, None, "a", ComparisonStatus::Error);
+
+            assert_eq!(text, "[ja] サポート URL: エラー\n");
+        }
+
+        #[test]
+        fn 説明以外の差分は現在値と正本を1行ずつ出す() {
+            let text = format_one(
+                ListingField::OfficialUrl,
+                Some("https://old.example/"),
+                "https://new.example/",
+                ComparisonStatus::Different,
+            );
+
+            assert_eq!(
+                text,
+                "[ja] 公式 URL: 差分あり\n- https://old.example/\n+ https://new.example/\n"
+            );
+        }
+
+        #[test]
+        fn 説明以外の差分で現在値が無ければ空の行を出す() {
+            let text = format_one(
+                ListingField::SupportUrl,
+                None,
+                "https://new.example/",
+                ComparisonStatus::Different,
+            );
+
+            assert_eq!(
+                text,
+                "[ja] サポート URL: 差分あり\n- \n+ https://new.example/\n"
+            );
+        }
+
+        #[test]
+        fn 説明の差分は文字数と行の差分を出す() {
+            let text = format_one(
+                ListingField::Description,
+                Some("a\nb"),
+                "a\nc",
+                ComparisonStatus::Different,
+            );
+
+            assert_eq!(
+                text,
+                "[ja] 説明: 差分あり（現在 3 文字 / 正本 3 文字）\n  a\n- b\n+ c\n"
+            );
+        }
+
+        #[test]
+        fn 説明の文字数は3桁区切りでutf16の単位で数える() {
+            // 絵文字は UTF-16 で 2 単位。現在値は 1,000 単位、正本は 999 単位
+            let current = "😀".repeat(500);
+            let expected = "x".repeat(999);
+
+            let text = format_one(
+                ListingField::Description,
+                Some(&current),
+                &expected,
+                ComparisonStatus::Different,
+            );
+
+            assert!(
+                text.starts_with("[ja] 説明: 差分あり（現在 1,000 文字 / 正本 999 文字）\n"),
+                "{text}"
+            );
+        }
+
+        #[test]
+        fn 説明の現在値が無ければ0文字として数える() {
+            let text = format_one(
+                ListingField::Description,
+                None,
+                "新",
+                ComparisonStatus::Different,
+            );
+
+            assert_eq!(
+                text,
+                "[ja] 説明: 差分あり（現在 0 文字 / 正本 1 文字）\n- \n+ 新\n"
+            );
+        }
+
+        #[test]
+        fn 説明が行単位で同じなら見えない違いの位置を1始まりで示す() {
+            let text = format_one(
+                ListingField::Description,
+                Some("a\r\nb"),
+                "a\nb",
+                ComparisonStatus::Different,
+            );
+
+            assert_eq!(
+                text,
+                "[ja] 説明: 差分あり（現在 4 文字 / 正本 3 文字）\n  （行単位では同じです。2 文字目に見えない違いがあります）\n"
+            );
+        }
+
+        #[test]
+        fn 説明が完全に同じなのに差分ありなら位置を出さない() {
+            let text = format_one(
+                ListingField::Description,
+                Some("a"),
+                "a",
+                ComparisonStatus::Different,
+            );
+
+            assert_eq!(
+                text,
+                "[ja] 説明: 差分あり（現在 1 文字 / 正本 1 文字）\n  （行単位では同じです。見えない違いがあります）\n"
+            );
+        }
+
+        #[test]
+        fn 複数の欄は並びのまま連結する() {
+            let comparison = row(
+                vec![
+                    field(
+                        ListingField::Description,
+                        Some("a"),
+                        "a",
+                        ComparisonStatus::Match,
+                    ),
+                    field(
+                        ListingField::OfficialUrl,
+                        None,
+                        "u",
+                        ComparisonStatus::NotFetched,
+                    ),
+                ],
+                None,
+            );
+
+            assert_eq!(
+                super::super::format(&comparison),
+                "[ja] 説明: 一致\n[ja] 公式 URL: 未取得\n"
+            );
+        }
+    }
+}

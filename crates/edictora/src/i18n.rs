@@ -297,98 +297,302 @@ macro_rules! trs {
 mod tests {
     use super::*;
 
-    #[test]
-    fn parses_locale_identifiers() {
-        for value in [
-            "ja",
-            "ja_JP.UTF-8",
-            "ja-JP",
-            "JA_jp",
-            "Japanese_Japan.932",
-            "ja_JP@calendar=japanese",
-        ] {
-            assert_eq!(parse(value), Some(Language::Japanese), "{value}");
+    mod parse {
+        use super::*;
+
+        // ───── 判定材料にならない値 ─────
+
+        #[test]
+        fn 空文字列() {
+            assert_eq!(parse(""), None);
         }
-        for value in ["en_US.UTF-8", "en", "en-GB", "it_IT", "ru"] {
-            assert_eq!(parse(value), Some(Language::English), "{value}");
+
+        #[test]
+        fn 空白だけ() {
+            assert_eq!(parse("  "), None);
         }
-        for value in ["", "  ", "C", "C.UTF-8", "POSIX"] {
-            assert_eq!(parse(value), None, "{value:?}");
+
+        #[test]
+        fn c() {
+            assert_eq!(parse("C"), None);
+        }
+
+        #[test]
+        fn c_にエンコーディングが付いたもの() {
+            assert_eq!(parse("C.UTF-8"), None);
+        }
+
+        #[test]
+        fn posix() {
+            assert_eq!(parse("POSIX"), None);
+        }
+
+        // ───── 区切りと大文字小文字 ─────
+
+        #[test]
+        fn 前後の空白は無視する() {
+            assert_eq!(parse(" ja "), Some(Language::Japanese));
+        }
+
+        #[test]
+        fn エンコーディング付き() {
+            assert_eq!(parse("ja_JP.UTF-8"), Some(Language::Japanese));
+        }
+
+        #[test]
+        fn ハイフン区切りの地域() {
+            assert_eq!(parse("ja-JP"), Some(Language::Japanese));
+        }
+
+        #[test]
+        fn 大文字小文字の混在() {
+            assert_eq!(parse("JA_jp"), Some(Language::Japanese));
+        }
+
+        #[test]
+        fn アットマーク付きの修飾子() {
+            assert_eq!(parse("ja_JP@calendar=japanese"), Some(Language::Japanese));
+        }
+
+        // ───── 主言語 ─────
+
+        #[test]
+        fn windowsの英語名の日本語() {
+            assert_eq!(parse("Japanese_Japan.932"), Some(Language::Japanese));
+        }
+
+        #[test]
+        fn 英語() {
+            assert_eq!(parse("en_US.UTF-8"), Some(Language::English));
+        }
+
+        #[test]
+        fn 未対応の言語は英語() {
+            assert_eq!(parse("it_IT"), Some(Language::English));
+        }
+
+        #[test]
+        fn 韓国語() {
+            assert_eq!(parse("ko_KR.UTF-8"), Some(Language::Korean));
+        }
+
+        #[test]
+        fn windowsの英語名の韓国語() {
+            assert_eq!(parse("Korean_Korea.949"), Some(Language::Korean));
+        }
+
+        #[test]
+        fn スペイン語は地域に関わらずスペイン語() {
+            assert_eq!(parse("es-419"), Some(Language::Spanish));
+        }
+
+        #[test]
+        fn windowsの英語名のスペイン語() {
+            assert_eq!(parse("Spanish_Spain.1252"), Some(Language::Spanish));
+        }
+
+        #[test]
+        fn フランス語はユーロ修飾子付きでも読める() {
+            assert_eq!(parse("fr_FR@euro"), Some(Language::French));
+        }
+
+        #[test]
+        fn windowsの英語名のフランス語() {
+            assert_eq!(parse("French_France.1252"), Some(Language::French));
+        }
+
+        #[test]
+        fn ドイツ語は地域に関わらずドイツ語() {
+            assert_eq!(parse("de-CH"), Some(Language::German));
+        }
+
+        #[test]
+        fn windowsの英語名のドイツ語() {
+            assert_eq!(parse("German_Germany.1252"), Some(Language::German));
+        }
+
+        #[test]
+        fn ポルトガル語だけの指定はブラジル() {
+            assert_eq!(parse("pt"), Some(Language::PortugueseBrazil));
+        }
+
+        #[test]
+        fn ポルトガルもブラジルとして扱う() {
+            assert_eq!(parse("pt-PT"), Some(Language::PortugueseBrazil));
+        }
+
+        #[test]
+        fn windowsの英語名のポルトガル語() {
+            assert_eq!(
+                parse("Portuguese_Brazil.1252"),
+                Some(Language::PortugueseBrazil)
+            );
+        }
+
+        // ───── 中国語（タグ形式）─────
+
+        #[test]
+        fn zh_だけは簡体字() {
+            assert_eq!(parse("zh"), Some(Language::ChineseSimplified));
+        }
+
+        #[test]
+        fn zh_cn_は簡体字() {
+            assert_eq!(parse("zh_CN.UTF-8"), Some(Language::ChineseSimplified));
+        }
+
+        #[test]
+        fn zh_hans_は簡体字() {
+            assert_eq!(parse("zh-Hans"), Some(Language::ChineseSimplified));
+        }
+
+        #[test]
+        fn zh_sg_は簡体字() {
+            assert_eq!(parse("zh-SG"), Some(Language::ChineseSimplified));
+        }
+
+        #[test]
+        fn 簡体字の文字体系は繁体字の地域より優先する() {
+            assert_eq!(parse("zh-Hans-HK"), Some(Language::ChineseSimplified));
+        }
+
+        #[test]
+        fn zh_tw_は繁体字() {
+            assert_eq!(parse("zh_TW.UTF-8"), Some(Language::ChineseTraditional));
+        }
+
+        #[test]
+        fn zh_hant_は繁体字() {
+            assert_eq!(parse("zh-Hant"), Some(Language::ChineseTraditional));
+        }
+
+        #[test]
+        fn zh_hk_は繁体字() {
+            assert_eq!(parse("zh-HK"), Some(Language::ChineseTraditional));
+        }
+
+        #[test]
+        fn zh_mo_は繁体字() {
+            assert_eq!(parse("zh-MO"), Some(Language::ChineseTraditional));
+        }
+
+        #[test]
+        fn 繁体字の文字体系は簡体字の地域より優先する() {
+            assert_eq!(parse("zh-Hant-CN"), Some(Language::ChineseTraditional));
+        }
+
+        // ───── 中国語（Windows の英語名）─────
+
+        #[test]
+        fn windowsの英語名の中国語は簡体字() {
+            assert_eq!(
+                parse("Chinese_China.936"),
+                Some(Language::ChineseSimplified)
+            );
+        }
+
+        #[test]
+        fn windowsの英語名の繁体字は括弧つきでも読める() {
+            assert_eq!(
+                parse("Chinese (Traditional)_Taiwan.950"),
+                Some(Language::ChineseTraditional)
+            );
+        }
+
+        #[test]
+        fn windowsの英語名の香港は繁体字() {
+            assert_eq!(
+                parse("Chinese_Hong Kong SAR.950"),
+                Some(Language::ChineseTraditional)
+            );
+        }
+
+        #[test]
+        fn windowsの英語名のマカオは繁体字() {
+            assert_eq!(
+                parse("Chinese_Macao SAR.950"),
+                Some(Language::ChineseTraditional)
+            );
         }
     }
 
-    #[test]
-    fn matches_chinese_scripts_and_regions() {
-        for value in [
-            "zh",
-            "zh-CN",
-            "zh_CN.UTF-8",
-            "zh-Hans",
-            "zh-Hans-CN",
-            "zh-SG",
-            "zh-Hans-SG",
-            "zh-Hans-HK",
-            "Chinese_China.936",
-        ] {
-            assert_eq!(parse(value), Some(Language::ChineseSimplified), "{value}");
+    mod fill {
+        use super::*;
+
+        #[test]
+        fn 名前を値に置き換える() {
+            assert_eq!(fill("a {x} b", &[("x", "1".into())]), "a 1 b");
         }
-        for value in [
-            "zh-TW",
-            "zh_TW.UTF-8",
-            "zh-Hant",
-            "zh-Hant-TW",
-            "zh-HK",
-            "zh-MO",
-            "zh-Hant-CN",
-            "Chinese (Traditional)_Taiwan.950",
-        ] {
-            assert_eq!(parse(value), Some(Language::ChineseTraditional), "{value}");
+
+        #[test]
+        fn 同じ名前が複数あればすべて置き換える() {
+            assert_eq!(fill("{x}-{x}", &[("x", "1".into())]), "1-1");
+        }
+
+        #[test]
+        fn 値の無い名前はそのまま残す() {
+            assert_eq!(fill("a {z}", &[("x", "1".into())]), "a {z}");
+        }
+
+        #[test]
+        fn 置換後の値の中の波括弧は再度置換しない() {
+            assert_eq!(
+                fill("{y}", &[("x", "1".into()), ("y", "{x}".into())]),
+                "{x}"
+            );
+        }
+
+        #[test]
+        fn 閉じていない波括弧はそのまま残す() {
+            assert_eq!(fill("a {x", &[("x", "1".into())]), "a {x");
+        }
+
+        #[test]
+        fn 隣り合う名前() {
+            assert_eq!(
+                fill("{a}{b}", &[("a", "1".into()), ("b", "2".into())]),
+                "12"
+            );
+        }
+
+        #[test]
+        fn 空の名前は値があっても置き換えない() {
+            assert_eq!(fill("a {} b", &[("x", "1".into())]), "a {} b");
+        }
+
+        #[test]
+        fn 名前の無い文面() {
+            assert_eq!(fill("そのまま", &[("x", "1".into())]), "そのまま");
+        }
+
+        #[test]
+        fn 空の文面() {
+            assert_eq!(fill("", &[("x", "1".into())]), "");
+        }
+
+        #[test]
+        fn 非ascii文字を挟んでも置き換える() {
+            assert_eq!(fill("あ{x}い", &[("x", "日本語".into())]), "あ日本語い");
         }
     }
 
-    #[test]
-    fn matches_other_primary_languages() {
-        for (value, expected) in [
-            ("ko", Language::Korean),
-            ("ko_KR.UTF-8", Language::Korean),
-            ("Korean_Korea.949", Language::Korean),
-            ("ko-KR", Language::Korean),
-            ("es", Language::Spanish),
-            ("es-419", Language::Spanish),
-            ("es-MX", Language::Spanish),
-            ("es_ES@euro", Language::Spanish),
-            ("fr_FR@euro", Language::French),
-            ("fr-CA", Language::French),
-            ("de_DE", Language::German),
-            ("de-AT", Language::German),
-            ("de-CH", Language::German),
-            ("pt", Language::PortugueseBrazil),
-            ("pt-BR", Language::PortugueseBrazil),
-            ("pt-PT", Language::PortugueseBrazil),
-            ("pt_PT.UTF-8", Language::PortugueseBrazil),
-            ("Portuguese_Brazil.1252", Language::PortugueseBrazil),
-        ] {
-            assert_eq!(parse(value), Some(expected), "{value}");
-        }
-    }
+    mod language {
+        use super::*;
 
-    #[test]
-    fn tags_are_unique_and_round_trip() {
-        let tags: std::collections::BTreeSet<_> = Language::ALL.iter().map(|l| l.tag()).collect();
-        assert_eq!(tags.len(), Language::ALL.len());
-        for language in Language::ALL {
-            assert_eq!(parse(language.tag()), Some(language));
-        }
-    }
+        #[test]
+        fn 言語タグはすべて異なる() {
+            let tags: std::collections::BTreeSet<_> =
+                Language::ALL.iter().map(|l| l.tag()).collect();
 
-    #[test]
-    fn fill_replaces_names() {
-        assert_eq!(
-            fill(
-                "a {x} b {x} {y} {z}",
-                &[("x", "1".into()), ("y", "{x}".into())]
-            ),
-            "a 1 b 1 {x} {z}"
-        );
+            assert_eq!(tags.len(), Language::ALL.len());
+        }
+
+        #[test]
+        fn 言語タグをparseすると同じ言語に戻る() {
+            let round_trip: Vec<_> = Language::ALL.iter().map(|l| parse(l.tag())).collect();
+
+            let expected: Vec<_> = Language::ALL.iter().map(|l| Some(*l)).collect();
+            assert_eq!(round_trip, expected);
+        }
     }
 }
