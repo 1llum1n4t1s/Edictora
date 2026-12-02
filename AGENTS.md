@@ -10,7 +10,7 @@ Chrome Web Store（CWS）の掲載情報（説明・URL・画像・「プライ�
 - 掲載画像は画素ダイジェストで比較: [listing-images](docs/agents/listing-images.md)・画面操作は [image-slot-operations](docs/agents/image-slot-operations.md)
 - 「プライバシー」タブは設定に書いた欄だけ扱う: [privacy-tab](docs/agents/privacy-tab.md)
 - MCP は CLI の薄い皮。ツールは 5 つだけ: [mcp-server](docs/agents/mcp-server.md)
-- 自動更新（Velopack）と実行中ロック: [auto-update](docs/agents/auto-update.md)
+- 自動更新（Velopack）と実行中ロック: [auto-update](docs/agents/auto-update.md)・自動更新を変える前に確認状況 [auto-update-verification](docs/agents/auto-update-verification.md) を読む
 - コメント・コミットは日本語、人向け文言は 9 言語、依存は最小限: [coding-conventions](docs/agents/coding-conventions.md)
 - 設定・プロファイル・ログの保存先と MSIX リダイレクト: [storage-paths](docs/agents/storage-paths.md)
 - fmt・clippy・test。テストで Chrome を起動しない: [build-and-test](docs/agents/build-and-test.md)

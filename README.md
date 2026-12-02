@@ -17,7 +17,7 @@ The CWS API has no way to read or write listings, so Edictora drives Chrome with
 
 Requires Windows 10/11 (x86_64), Google Chrome and a CWS developer account.
 
-Run `Edictora-win-Setup.exe`: it installs to `%LOCALAPPDATA%\Edictora` without admin rights and adds `edictora` to your user `Path`. At sign-in, `edictora-updater.exe` installs newer versions; run `edictora update` to update by hand. The Portable zip doesn't update at sign-in; run `current\edictora.exe update`. Uninstalling keeps your data and settings.
+`Edictora-win-Setup.exe` installs to `%LOCALAPPDATA%\Edictora` without admin rights and adds `edictora` to your user `Path`. It updates at sign-in (`edictora-updater.exe`) or with `edictora update`; Portable updates only with `current\edictora.exe update`. Uninstalling keeps your data.
 
 ## Commands
 
@@ -33,7 +33,7 @@ edictora push --item <id> --locale en --yes
 edictora diff --only privacy --item <id>
 ```
 
-Chrome runs windowless; an expired sign-in opens a window. Don't use `--show-browser` from AI agents or scripts; use the error message and the page snapshot in `%LOCALAPPDATA%\Edictora.Data\diagnostics`.
+Chrome runs windowless. AI agents and scripts shouldn't use `--show-browser`; see the error and the snapshot in `%LOCALAPPDATA%\Edictora.Data\diagnostics`.
 
 Exit codes: 0 success, 1 error, 2 invalid arguments/config (Chrome not opened), 3 differences, 4 write aborted, 5 sign-in required, 130 interrupted.
 
@@ -67,7 +67,16 @@ Every field is verified before and after saving; on mismatch it stops. Items pen
 
 ## MCP server
 
-`edictora mcp` (stdio) exposes `edictora_list_items`, `edictora_diff`, `edictora_pull`, `edictora_push` (needs `confirm: true`) and `edictora_submit`. Setup registers it with Claude Code and Codex when `claude.exe` / `codex.exe` are on `PATH`, unless Toolport already serves it (`mcpRegistration`: `auto`, `direct`, `off`). See [Registering by hand](docs/readme/mcp-registration.md).
+`edictora mcp` (stdio) exposes `edictora_list_items`, `_diff`, `_pull`, `_push` (needs `confirm: true`) and `_submit`. Setup registers it with Claude Code and Codex if on `PATH`, unless Toolport serves it (`mcpRegistration`: `auto`, `direct`, `off`).
+
+By hand, use the exe's absolute path (Setup: `%LOCALAPPDATA%\Edictora\current\edictora.exe`; Portable: `current\edictora.exe`).
+
+```powershell
+claude mcp add --scope user edictora -- "$env:LOCALAPPDATA\Edictora\current\edictora.exe" mcp
+codex mcp add edictora -- "$env:LOCALAPPDATA\Edictora\current\edictora.exe" mcp
+```
+
+JSON clients (`mcpServers`) and gateways use the same exe with `"args": ["mcp"]`. On a gateway (such as Toolport), raise the per-call timeout (Toolport: `requestTimeoutMs` in `registry.json`, e.g. `1800000`); 30 seconds cuts off diff and push.
 
 ## Display language
 
