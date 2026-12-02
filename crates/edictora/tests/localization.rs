@@ -39,37 +39,80 @@ fn placeholders(text: &str) -> BTreeSet<String> {
 }
 
 #[test]
-fn 全言語の辞書は同じキーと同じプレースホルダーを持つ() {
+fn 英語の辞書は空でない() {
+    assert!(!dictionary_of(Language::English).is_empty());
+}
+
+#[test]
+fn 全言語の辞書は英語にあるキーをすべて持つ() {
     let english = dictionary_of(Language::English);
-    assert!(!english.is_empty());
     for language in Language::ALL {
         let dictionary = dictionary_of(language);
-        let tag = language.tag();
         let missing: Vec<_> = english
             .keys()
             .filter(|k| !dictionary.contains_key(*k))
             .collect();
-        let extra: Vec<_> = dictionary
-            .keys()
-            .filter(|k| !english.contains_key(*k))
-            .collect();
         assert!(
             missing.is_empty(),
-            "{tag}: 英語にあって無いキー: {missing:?}"
+            "{}: 英語にあって無いキー: {missing:?}",
+            language.tag()
         );
-        assert!(extra.is_empty(), "{tag}: 英語に無い余分なキー: {extra:?}");
-        for (key, value) in &dictionary {
-            assert!(!value.trim().is_empty(), "{tag}: {key} が空です");
+    }
+}
+
+#[test]
+fn 全言語の辞書は英語に無い余分なキーを持たない() {
+    let english = dictionary_of(Language::English);
+    for language in Language::ALL {
+        let extra: Vec<_> = dictionary_of(language)
+            .into_keys()
+            .filter(|k| !english.contains_key(k))
+            .collect();
+        assert!(
+            extra.is_empty(),
+            "{}: 英語に無い余分なキー: {extra:?}",
+            language.tag()
+        );
+    }
+}
+
+#[test]
+fn 全言語の辞書の値は空でない() {
+    for language in Language::ALL {
+        let empty: Vec<_> = dictionary_of(language)
+            .into_iter()
+            .filter(|(_, v)| v.trim().is_empty())
+            .map(|(k, _)| k)
+            .collect();
+        assert!(empty.is_empty(), "{}: 空の値: {empty:?}", language.tag());
+    }
+}
+
+#[test]
+fn 全言語の辞書は英語と同じプレースホルダーを持つ() {
+    let english = dictionary_of(Language::English);
+    for language in Language::ALL {
+        for (key, value) in dictionary_of(language) {
             assert_eq!(
-                placeholders(value),
-                placeholders(&english[key]),
-                "{tag}: {key} のプレースホルダーが英語と違います: {value}"
+                placeholders(&value),
+                placeholders(&english[&key]),
+                "{}: {key} のプレースホルダーが英語と違います: {value}",
+                language.tag()
             );
-            // 書式の崩れ（開いていない・閉じていない波括弧）がない
+        }
+    }
+}
+
+#[test]
+fn 全言語の辞書の波括弧は対応している() {
+    // 書式の崩れ（開いていない・閉じていない波括弧）がない
+    for language in Language::ALL {
+        for (key, value) in dictionary_of(language) {
             assert_eq!(
                 value.matches('{').count(),
                 value.matches('}').count(),
-                "{tag}: {key} の波括弧が対応していません: {value}"
+                "{}: {key} の波括弧が対応していません: {value}",
+                language.tag()
             );
         }
     }
@@ -216,9 +259,13 @@ fn 辞書に未使用のキーが無い() {
 }
 
 #[test]
-fn 辞書に無いキーは英語_英語にも無ければキーそのもの() {
+fn 辞書にも英語にも無いキーはキーそのもの() {
     assert_eq!(i18n::tr_in(Language::German, "no.such.key"), "no.such.key");
-    // どの言語でも既存のキーは引ける（辞書が壊れて空になっていない）
+}
+
+#[test]
+fn どの言語でも既存のキーを引ける() {
+    // 辞書が壊れて空になっていない
     for language in Language::ALL {
         assert_ne!(
             i18n::tr_in(language, "cli.off"),

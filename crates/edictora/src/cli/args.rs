@@ -374,3 +374,678 @@ fn set_once<T>(slot: &mut Option<T>, name: &str, make: impl FnOnce() -> Result<T
 pub fn help_text() -> &'static str {
     trs!("cli.help")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// テスト用の架空のアイテム ID（a〜p の 32 文字）
+    const ITEM: &str = "abcdefghijklmnopabcdefghijklmnop";
+    const ITEM2: &str = "ponmlkjihgfedcbaponmlkjihgfedcba";
+
+    fn ok(args: &[&str]) -> CliCommand {
+        parse(args).unwrap_or_else(|e| panic!("通るはず: {args:?} → {e:?}"))
+    }
+
+    /// 使い方の誤りのメッセージ本文を返す（誤りでなければ panic。表示言語は ja 固定）
+    fn message(args: &[&str]) -> String {
+        match parse(args) {
+            Err(Error::Usage(m)) => m,
+            other => panic!("使い方の誤りになるはず: {args:?} → {other:?}"),
+        }
+    }
+
+    mod parse {
+        use super::*;
+
+        // ───── ヘルプ・バージョン ─────
+
+        #[test]
+        fn help_オプション() {
+            assert_eq!(ok(&["--help"]).kind, CliCommandKind::Help);
+        }
+
+        #[test]
+        fn h_オプション() {
+            assert_eq!(ok(&["-h"]).kind, CliCommandKind::Help);
+        }
+
+        #[test]
+        fn スラッシュ疑問符() {
+            assert_eq!(ok(&["/?"]).kind, CliCommandKind::Help);
+        }
+
+        #[test]
+        fn help_という語() {
+            assert_eq!(ok(&["help"]).kind, CliCommandKind::Help);
+        }
+
+        #[test]
+        fn サブコマンドの後ろの短いヘルプ() {
+            assert_eq!(ok(&["push", "-h"]).kind, CliCommandKind::Help);
+        }
+
+        #[test]
+        fn ヘルプはほかの誤りより先に見つける() {
+            assert_eq!(ok(&["bogus", "--help"]).kind, CliCommandKind::Help);
+        }
+
+        #[test]
+        fn version_オプション() {
+            assert_eq!(ok(&["--version"]).kind, CliCommandKind::Version);
+        }
+
+        #[test]
+        fn v_オプション() {
+            assert_eq!(ok(&["-v"]).kind, CliCommandKind::Version);
+        }
+
+        #[test]
+        fn version_という語() {
+            assert_eq!(ok(&["version"]).kind, CliCommandKind::Version);
+        }
+
+        #[test]
+        fn バージョンはほかの誤りより先に見つける() {
+            assert_eq!(
+                ok(&["diff", "--only", "bogus", "-v"]).kind,
+                CliCommandKind::Version
+            );
+        }
+
+        #[test]
+        fn ヘルプとバージョンが両方あればヘルプ() {
+            assert_eq!(ok(&["-v", "-h"]).kind, CliCommandKind::Help);
+        }
+
+        // ───── コマンドの種類 ─────
+
+        #[test]
+        fn 引数なしは差分表示() {
+            assert_eq!(ok(&[]).kind, CliCommandKind::Diff);
+        }
+
+        #[test]
+        fn 先頭がオプションならコマンドは差分表示() {
+            assert_eq!(ok(&["--item", ITEM]).kind, CliCommandKind::Diff);
+        }
+
+        #[test]
+        fn コマンド名は大文字小文字を区別しない() {
+            assert_eq!(ok(&["PUSH"]).kind, CliCommandKind::Push);
+        }
+
+        #[test]
+        fn login() {
+            assert_eq!(ok(&["login"]).kind, CliCommandKind::Login);
+        }
+
+        #[test]
+        fn pull() {
+            assert_eq!(ok(&["pull"]).kind, CliCommandKind::Pull);
+        }
+
+        #[test]
+        fn update() {
+            assert_eq!(ok(&["update"]).kind, CliCommandKind::Update);
+        }
+
+        #[test]
+        fn 不明なコマンド() {
+            assert_eq!(
+                message(&["publish"]),
+                "不明なコマンドです: publish（--help で使い方を表示）"
+            );
+        }
+
+        // ───── 余分な引数 ─────
+
+        #[test]
+        fn コマンドの後ろの余分な語() {
+            assert_eq!(message(&["pull", "extra"]), "余分な引数です: extra");
+        }
+
+        #[test]
+        fn 先頭の単独のハイフン付きの語() {
+            assert_eq!(message(&["-x"]), "余分な引数です: -x");
+        }
+
+        // ───── 使えないオプション ─────
+
+        #[test]
+        fn コマンドに無いオプション() {
+            assert_eq!(
+                message(&["diff", "--yes"]),
+                "diff では --yes は使えません（--help で使い方を表示）"
+            );
+        }
+
+        #[test]
+        fn 未知のオプション() {
+            assert_eq!(
+                message(&["diff", "--unknown-option"]),
+                "diff では --unknown-option は使えません（--help で使い方を表示）"
+            );
+        }
+
+        #[test]
+        fn 値つきの未知のオプションは名前だけを報告する() {
+            assert_eq!(
+                message(&["diff", "--unknown-option=value"]),
+                "diff では --unknown-option は使えません（--help で使い方を表示）"
+            );
+        }
+
+        #[test]
+        fn オプション名は大文字小文字を区別しない() {
+            assert!(ok(&["push", "--YES"]).yes);
+        }
+
+        #[test]
+        fn loginでは対象を絞るオプションを使えない() {
+            assert_eq!(
+                message(&["login", "--only", "images"]),
+                "login では --only は使えません（--help で使い方を表示）"
+            );
+        }
+
+        #[test]
+        fn loginでは画面表示を選べない() {
+            assert_eq!(
+                message(&["login", "--show-browser"]),
+                "login では --show-browser は使えません（--help で使い方を表示）"
+            );
+        }
+
+        #[test]
+        fn updateはオプションを取らない() {
+            assert_eq!(
+                message(&["update", "--config=x"]),
+                "update では --config は使えません（--help で使い方を表示）"
+            );
+        }
+
+        #[test]
+        fn submitでは対象の種類を絞れない() {
+            assert_eq!(
+                message(&["submit", "--item", ITEM, "--yes", "--only", "images"]),
+                "submit では --only は使えません（--help で使い方を表示）"
+            );
+        }
+
+        #[test]
+        fn submitではロケールを絞れない() {
+            assert_eq!(
+                message(&["submit", "--item", ITEM, "--locale", "ja", "--yes"]),
+                "submit では --locale は使えません（--help で使い方を表示）"
+            );
+        }
+
+        #[test]
+        fn 使えないオプションは値が無くても値の規則より先に報告する() {
+            assert_eq!(
+                message(&["login", "--only"]),
+                "login では --only は使えません（--help で使い方を表示）"
+            );
+        }
+
+        // ───── 値の有無・空 ─────
+
+        #[test]
+        fn 値を取るオプションの値が無い() {
+            assert_eq!(message(&["pull", "--item"]), "--item の値がありません");
+        }
+
+        #[test]
+        fn 値の位置にオプションがあれば値が無いとみなす() {
+            assert_eq!(
+                message(&["diff", "--only", "--yes"]),
+                "--only の値がありません"
+            );
+        }
+
+        #[test]
+        fn 値の位置のオプション名をアイテムとして受け取らない() {
+            assert_eq!(
+                message(&["diff", "--item", "--show-browser"]),
+                "--item の値がありません"
+            );
+        }
+
+        #[test]
+        fn 値の位置のオプション名をロケールとして受け取らない() {
+            assert_eq!(
+                message(&["push", "--locale", "--yes"]),
+                "--locale の値がありません"
+            );
+        }
+
+        #[test]
+        fn イコール形式の空の値() {
+            assert_eq!(message(&["diff", "--only="]), "--only の値が空です");
+        }
+
+        #[test]
+        fn 空白だけの値() {
+            assert_eq!(
+                message(&["diff", "--config", "  "]),
+                "--config の値が空です"
+            );
+        }
+
+        #[test]
+        fn 値を取らないオプションに値を付ける() {
+            assert_eq!(message(&["push", "--yes=1"]), "--yes は値を取りません");
+        }
+
+        #[test]
+        fn 画面表示のオプションに値を付ける() {
+            assert_eq!(
+                message(&["diff", "--show-browser=true"]),
+                "--show-browser は値を取りません"
+            );
+        }
+
+        // ───── 重複 ─────
+
+        #[test]
+        fn 設定ファイルの重複() {
+            assert_eq!(
+                message(&["pull", "--config", "a", "--config", "b"]),
+                "--config が 2 回指定されています"
+            );
+        }
+
+        #[test]
+        fn プロファイルの重複() {
+            assert_eq!(
+                message(&["pull", "--profile", "a", "--profile", "b"]),
+                "--profile が 2 回指定されています"
+            );
+        }
+
+        #[test]
+        fn chromeの重複() {
+            assert_eq!(
+                message(&["pull", "--chrome", "a", "--chrome", "b"]),
+                "--chrome が 2 回指定されています"
+            );
+        }
+
+        #[test]
+        fn onlyの重複は値が正しくても誤り() {
+            assert_eq!(
+                message(&["diff", "--only", "text", "--only", "images"]),
+                "--only が 2 回指定されています"
+            );
+        }
+
+        #[test]
+        fn onlyの重複は2つ目が不正値でも重複として報告する() {
+            assert_eq!(
+                message(&["diff", "--only", "text", "--only", "bogus"]),
+                "--only が 2 回指定されています"
+            );
+        }
+
+        #[test]
+        fn image_scopeの重複は2つ目が不正値でも重複として報告する() {
+            assert_eq!(
+                message(&["diff", "--image-scope", "all", "--image-scope", "bogus"]),
+                "--image-scope が 2 回指定されています"
+            );
+        }
+
+        #[test]
+        fn waitの重複は許し後の値を採る() {
+            let cmd = ok(&["login", "--wait", "3", "--wait", "5"]);
+
+            assert_eq!(cmd.login_wait, Some(Duration::from_secs(300)));
+        }
+
+        #[test]
+        fn アイテムの重複は1件にまとめる() {
+            let cmd = ok(&["diff", "--item", ITEM, "--item", &ITEM.to_uppercase()]);
+
+            assert_eq!(cmd.item_ids, vec![ITEM.to_string()]);
+        }
+
+        #[test]
+        fn ロケールの重複は大文字小文字を区別せず先に書いた方を残す() {
+            let cmd = ok(&["diff", "--locale", "pt-BR", "--locale", "PT_br"]);
+
+            assert_eq!(cmd.locale_codes, vec!["pt-BR".to_string()]);
+        }
+
+        // ───── 値 ─────
+
+        #[test]
+        fn オプションの値はイコール形式でも空白区切りでも読める() {
+            let cmd = ok(&["pull", "--config=a.json", "--profile", "p"]);
+
+            assert_eq!(
+                (cmd.config_path.as_deref(), cmd.profile_dir.as_deref()),
+                (Some("a.json"), Some("p"))
+            );
+        }
+
+        #[test]
+        fn イコールを含む値は最初のイコールで分ける() {
+            let cmd = ok(&["pull", "--config=a=b"]);
+
+            assert_eq!(cmd.config_path.as_deref(), Some("a=b"));
+        }
+
+        #[test]
+        fn chromeのパス() {
+            let cmd = ok(&["pull", "--chrome", "C:/chrome.exe"]);
+
+            assert_eq!(cmd.chrome_path.as_deref(), Some("C:/chrome.exe"));
+        }
+
+        #[test]
+        fn アイテムは前後の空白を除き小文字にする() {
+            let cmd = ok(&["pull", "--item", &format!(" {} ", ITEM.to_uppercase())]);
+
+            assert_eq!(cmd.item_ids, vec![ITEM.to_string()]);
+        }
+
+        #[test]
+        fn 複数のアイテムは書いた順() {
+            let cmd = ok(&["pull", "--item", ITEM2, "--item", ITEM]);
+
+            assert_eq!(cmd.item_ids, vec![ITEM2.to_string(), ITEM.to_string()]);
+        }
+
+        #[test]
+        fn 短すぎるアイテム() {
+            assert_eq!(
+                message(&["pull", "--item", "short"]),
+                "--item は 32 文字の CWS アイテム ID で指定してください: short"
+            );
+        }
+
+        #[test]
+        fn 範囲外の文字を含むアイテム() {
+            let id = format!("{}q", &ITEM[..31]);
+
+            assert_eq!(
+                message(&["pull", "--item", &id]),
+                format!("--item は 32 文字の CWS アイテム ID で指定してください: {id}")
+            );
+        }
+
+        #[test]
+        fn ロケールの下線はハイフンに直す() {
+            let cmd = ok(&["pull", "--locale", "pt_BR"]);
+
+            assert_eq!(cmd.locale_codes, vec!["pt-BR".to_string()]);
+        }
+
+        #[test]
+        fn ロケールはイコール形式と空白区切りを混ぜて複数指定できる() {
+            let cmd = ok(&["push", "--locale=ja", "--locale", "en"]);
+
+            assert_eq!(cmd.locale_codes, vec!["ja".to_string(), "en".to_string()]);
+        }
+
+        #[test]
+        fn 非ascii文字のロケール() {
+            assert_eq!(
+                message(&["pull", "--locale", "日本語"]),
+                "--locale のロケールコードが正しくありません: 日本語"
+            );
+        }
+
+        #[test]
+        fn 一文字だけのロケール() {
+            assert_eq!(
+                message(&["pull", "--locale", "j"]),
+                "--locale のロケールコードが正しくありません: j"
+            );
+        }
+
+        #[test]
+        fn yesは立てた時だけオン() {
+            assert!(!ok(&["push"]).yes);
+            assert!(ok(&["push", "--yes"]).yes);
+        }
+
+        #[test]
+        fn show_browserは既定でオフ() {
+            assert!(!ok(&["diff"]).show_browser);
+        }
+
+        #[test]
+        fn show_browserは指定した時だけオン() {
+            assert!(ok(&["diff", "--show-browser"]).show_browser);
+        }
+
+        // ───── --wait ─────
+
+        #[test]
+        fn waitは分を秒にする() {
+            let cmd = ok(&["login", "--wait", "3"]);
+
+            assert_eq!(cmd.login_wait, Some(Duration::from_secs(180)));
+        }
+
+        #[test]
+        fn waitの下限() {
+            let cmd = ok(&["login", "--wait", "1"]);
+
+            assert_eq!(cmd.login_wait, Some(Duration::from_secs(60)));
+        }
+
+        #[test]
+        fn waitの上限() {
+            let cmd = ok(&["login", "--wait=120"]);
+
+            assert_eq!(cmd.login_wait, Some(Duration::from_secs(7200)));
+        }
+
+        #[test]
+        fn waitは前後の空白と符号を許す() {
+            let cmd = ok(&["login", "--wait", " +5 "]);
+
+            assert_eq!(cmd.login_wait, Some(Duration::from_secs(300)));
+        }
+
+        #[test]
+        fn waitの下限の外() {
+            assert_eq!(
+                message(&["login", "--wait", "0"]),
+                "--wait は 1〜120 の分数で指定してください"
+            );
+        }
+
+        #[test]
+        fn waitの上限の外() {
+            assert_eq!(
+                message(&["login", "--wait", "121"]),
+                "--wait は 1〜120 の分数で指定してください"
+            );
+        }
+
+        #[test]
+        fn waitの数値でない値() {
+            assert_eq!(
+                message(&["login", "--wait", "5m"]),
+                "--wait は 1〜120 の分数で指定してください"
+            );
+        }
+
+        #[test]
+        fn waitの小数() {
+            assert_eq!(
+                message(&["login", "--wait", "1.5"]),
+                "--wait は 1〜120 の分数で指定してください"
+            );
+        }
+
+        #[test]
+        fn waitを指定しなければ既定に任せる() {
+            assert_eq!(ok(&["login"]).login_wait, None);
+        }
+
+        // ───── --only / --image-scope ─────
+
+        #[test]
+        fn onlyの既定はすべて() {
+            assert_eq!(ok(&["diff"]).only, Only::All);
+        }
+
+        #[test]
+        fn only_text() {
+            assert_eq!(ok(&["pull", "--only=TEXT"]).only, Only::Text);
+        }
+
+        #[test]
+        fn only_images() {
+            assert_eq!(ok(&["push", "--only", "images"]).only, Only::Images);
+        }
+
+        #[test]
+        fn only_privacy() {
+            assert_eq!(ok(&["diff", "--only", "privacy"]).only, Only::Privacy);
+        }
+
+        #[test]
+        fn onlyは前後の空白と大文字を許す() {
+            assert_eq!(ok(&["diff", "--only", " Images "]).only, Only::Images);
+        }
+
+        #[test]
+        fn onlyに不正値() {
+            assert_eq!(
+                message(&["diff", "--only", "image"]),
+                "--only には text・images・privacy のどれかを指定してください: image"
+            );
+        }
+
+        #[test]
+        fn onlyの不正値は空白を除く前の値のまま報告する() {
+            assert_eq!(
+                message(&["diff", "--only", " bogus "]),
+                "--only には text・images・privacy のどれかを指定してください:  bogus "
+            );
+        }
+
+        #[test]
+        fn onlyにallは指定できない() {
+            assert_eq!(
+                message(&["diff", "--only", "all"]),
+                "--only には text・images・privacy のどれかを指定してください: all"
+            );
+        }
+
+        #[test]
+        fn image_scopeの既定はすべて() {
+            assert_eq!(ok(&["diff"]).image_scope, ImageScope::All);
+        }
+
+        #[test]
+        fn image_scope_global() {
+            assert_eq!(
+                ok(&["push", "--image-scope=global"]).image_scope,
+                ImageScope::Global
+            );
+        }
+
+        #[test]
+        fn image_scope_localized() {
+            assert_eq!(
+                ok(&["pull", "--image-scope", "Localized"]).image_scope,
+                ImageScope::Localized
+            );
+        }
+
+        #[test]
+        fn image_scopeに不正値() {
+            assert_eq!(
+                message(&["diff", "--image-scope", " nope "]),
+                "--image-scope には all・global・localized のいずれかを指定してください:  nope "
+            );
+        }
+
+        // ───── submit の組み合わせ ─────
+
+        #[test]
+        fn submitはアイテム1件と確認があれば通る() {
+            let cmd = ok(&["submit", "--item", ITEM, "--yes"]);
+
+            assert_eq!(
+                (cmd.kind, cmd.item_ids, cmd.yes),
+                (CliCommandKind::Submit, vec![ITEM.to_string()], true)
+            );
+        }
+
+        #[test]
+        fn submitにアイテムが無い() {
+            assert_eq!(
+                message(&["submit", "--yes"]),
+                "submit には --item <アイテム ID> を 1 件指定してください"
+            );
+        }
+
+        #[test]
+        fn submitに複数のアイテム() {
+            assert_eq!(
+                message(&["submit", "--item", ITEM, "--item", ITEM2, "--yes"]),
+                "submit は 1 件ずつ実行してください（--item は 1 つだけ指定できます）"
+            );
+        }
+
+        #[test]
+        fn submitに確認が無い() {
+            assert_eq!(
+                message(&["submit", "--item", ITEM]),
+                "submit は審査に送信します。実行するには --yes を付けてください"
+            );
+        }
+    }
+
+    mod only {
+        use super::*;
+
+        #[test]
+        fn すべてはテキストと画像とプライバシーを含む() {
+            assert_eq!(
+                (Only::All.text(), Only::All.images(), Only::All.privacy()),
+                (true, true, true)
+            );
+        }
+
+        #[test]
+        fn テキストだけ() {
+            assert_eq!(
+                (Only::Text.text(), Only::Text.images(), Only::Text.privacy()),
+                (true, false, false)
+            );
+        }
+
+        #[test]
+        fn 画像だけ() {
+            assert_eq!(
+                (
+                    Only::Images.text(),
+                    Only::Images.images(),
+                    Only::Images.privacy()
+                ),
+                (false, true, false)
+            );
+        }
+
+        #[test]
+        fn プライバシーだけ() {
+            assert_eq!(
+                (
+                    Only::Privacy.text(),
+                    Only::Privacy.images(),
+                    Only::Privacy.privacy()
+                ),
+                (false, false, true)
+            );
+        }
+    }
+}
