@@ -26,6 +26,8 @@ fn ok_state(status: Option<&str>) -> ItemPageState {
 fn evaluate_確認済みの編集可能な状態なら許可する() {
     assert!(evaluate(&ok_state(Some("公開済み"))).allowed);
     assert!(evaluate(&ok_state(Some("下書き"))).allowed);
+    // 一度も審査送信していない新規アイテムの表記（2026-11-30 実画面）
+    assert!(evaluate(&ok_state(Some("ドラフト"))).allowed);
     // 審査で却下された状態。掲載情報を直して再送信するために編集できる必要がある
     assert!(evaluate(&ok_state(Some("拒否"))).allowed);
     assert!(evaluate(&ok_state(Some("Rejected"))).allowed);
