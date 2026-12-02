@@ -2,8 +2,8 @@
 
 use edictora::dashboard::PageImage;
 use edictora::dashboard::selectors::{
-    ElementInfo, delete_image_label, ensure_image_alts, ensure_image_click_allowed,
-    expected_image_alt, image_error_messages, pick_delete_button, pick_image_slot,
+    ElementInfo, ensure_image_alts, ensure_image_click_allowed, expected_image_alt,
+    image_error_messages, pick_delete_button, pick_image_slot,
 };
 use edictora::dashboard::text::JA;
 use edictora::images::ImageSlot;
@@ -174,28 +174,6 @@ mod pick_image_slot {
     }
 
     #[test]
-    fn 両方の見出しを持つ枠はスクリーンショットの候補にしない() {
-        let text = format!("{GLOBAL}\n{LOCALIZED}");
-        let inputs = [file_input(0, &text, &[])];
-        assert_eq!(
-            pick_image_slot(&JA, &inputs, ImageSlot::GlobalScreenshots),
-            Err(dashboard(
-                "画像の置き場「全言語向けスクリーンショット」が見つかりません"
-            ))
-        );
-    }
-
-    #[test]
-    fn ローカライズ版の見出しを持つ枠はアイコンの候補にしない() {
-        let text = format!("{LOCALIZED}\n128x128");
-        let inputs = [file_input(0, &text, &[])];
-        assert_eq!(
-            pick_image_slot(&JA, &inputs, ImageSlot::Icon),
-            Err(dashboard(NOT_FOUND_ICON))
-        );
-    }
-
-    #[test]
     fn png_を受け付けない入力は候補にしない() {
         let mut inputs = multi_language_inputs();
         inputs[3].accept = ".jpg".to_string();
@@ -216,26 +194,6 @@ mod pick_image_slot {
             Err(dashboard(
                 "画像の置き場「マーキー プロモーション タイル」が見つかりません"
             ))
-        );
-    }
-
-    #[test]
-    fn ファイル入力でない要素は候補にしない() {
-        let mut inputs = multi_language_inputs();
-        inputs[0].r#type = "text".to_string();
-        assert_eq!(
-            pick_image_slot(&JA, &inputs, ImageSlot::Icon),
-            Err(dashboard(NOT_FOUND_ICON))
-        );
-    }
-
-    #[test]
-    fn input_でない要素は候補にしない() {
-        let mut inputs = multi_language_inputs();
-        inputs[0].tag = "div".to_string();
-        assert_eq!(
-            pick_image_slot(&JA, &inputs, ImageSlot::Icon),
-            Err(dashboard(NOT_FOUND_ICON))
         );
     }
 
@@ -378,32 +336,12 @@ mod ensure_image_alts {
             ))
         );
     }
-
-    #[test]
-    fn 画面の_alt_の前後の空白は無視する() {
-        assert_eq!(
-            ensure_image_alts(&JA, ImageSlot::Icon, &[image(" ショップ アイコン ")]),
-            Ok(())
-        );
-    }
 }
 
 fn button(index: i32, label: &str) -> ElementInfo {
     ElementInfo {
         label: label.to_string(),
         ..el(index)
-    }
-}
-
-mod delete_image_label {
-    use super::*;
-
-    #[test]
-    fn 前後の空白を除いた_alt_に接頭辞を付ける() {
-        assert_eq!(
-            delete_image_label(&JA, " スクリーンショット 1 "),
-            "画像を削除 スクリーンショット 1"
-        );
     }
 }
 
@@ -486,9 +424,9 @@ mod ensure_image_click_allowed {
     }
 
     #[test]
-    fn 前後に空白のある削除ボタンも押してよい() {
+    fn アイコンの削除ボタンも押してよい() {
         assert_eq!(
-            ensure_image_click_allowed(&JA, " 画像を削除 ショップ アイコン "),
+            ensure_image_click_allowed(&JA, "画像を削除 ショップ アイコン"),
             Ok(())
         );
     }

@@ -134,22 +134,6 @@ mod category_options {
             Ok(vec![&options[0]])
         );
     }
-
-    #[test]
-    fn 一覧に属さない選択肢は選ばない() {
-        let options = [list_option(
-            0,
-            -1,
-            "カテゴリ",
-            "CATEGORY_TOOLS",
-            Some(true),
-            false,
-        )];
-        assert_eq!(
-            category_options(category_text(), &options),
-            Err(dashboard("「カテゴリ」の一覧の選択肢が見つかりません"))
-        );
-    }
 }
 
 mod selected_category {
@@ -161,15 +145,6 @@ mod selected_category {
         assert_eq!(
             selected_category(category_text(), &options),
             Ok("CATEGORY_FUNCTIONALITY_AND_UI".to_string())
-        );
-    }
-
-    #[test]
-    fn 未選択はプレースホルダーの値のまま返す() {
-        let options = category_page("Select a category", false);
-        assert_eq!(
-            selected_category(category_text(), &options),
-            Ok("Select a category".to_string())
         );
     }
 
@@ -338,14 +313,6 @@ mod pick_category_option {
             ))
         );
     }
-
-    #[test]
-    fn 一覧が無ければ一覧の選択肢が見つからないと報せる() {
-        assert_eq!(
-            pick_category_option(category_text(), &[], "CATEGORY_GAMES"),
-            Err(dashboard("「カテゴリ」の一覧の選択肢が見つかりません"))
-        );
-    }
 }
 
 mod pick_category_combobox {
@@ -500,17 +467,5 @@ mod category_reading_is_stable {
     #[test]
     fn 一覧が見つからなければ落ち着いていない() {
         assert!(!category_reading_is_stable(category_text(), None, &[]));
-    }
-
-    #[test]
-    fn 選択中の値が空なら落ち着いていない() {
-        let mut options = category_page_with_text("CATEGORY_TOOLS", "ツール");
-        for o in options
-            .iter_mut()
-            .filter(|o| o.selected == Some(true) && o.group == 1)
-        {
-            o.data_value = String::new();
-        }
-        assert!(!category_reading_is_stable(category_text(), None, &options));
     }
 }

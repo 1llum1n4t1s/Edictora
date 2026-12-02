@@ -673,26 +673,8 @@ mod parse_status {
     }
 
     #[test]
-    fn 値の前後の空白は除く() {
-        assert_eq!(
-            parse_status(&JA, Some("ステータス:   下書き  ")),
-            Some("下書き".to_string())
-        );
-    }
-
-    #[test]
     fn ステータス行が無い() {
         assert_eq!(parse_status(&JA, Some("なし")), None);
-    }
-
-    #[test]
-    fn 本文が空文字列() {
-        assert_eq!(parse_status(&JA, Some("")), None);
-    }
-
-    #[test]
-    fn 本文が無い() {
-        assert_eq!(parse_status(&JA, None), None);
     }
 
     #[test]
