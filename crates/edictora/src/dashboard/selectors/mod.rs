@@ -289,6 +289,8 @@ fn exactly_one<'a, T: 'a>(
 /// 区切りは EN DASH（U+2013）。念のため EM DASH・ハイフンも受け付ける。
 /// 後ろに「（デフォルト）」「(Default)」などが付くことがある（全角・半角のどちらの括弧も受ける）。
 /// コードは完全一致で比べる（en が en-GB に当たらないように）。
+/// 言語名にハイフンを含んでも（「Foo-Bar – en」）、末尾の区切りの後ろをコードとして読む。
+/// そのため、コードの後ろに続く部分（rest）は、空白の後に区切りが来る形を受け付けない。
 /// 言語名とコードの形は日本語・英語の画面で同じ（「日本語 – ja」「English – en (Default)」）なので、
 /// 文言セットから使うのは既定の言語の表記（[`DashboardText::default_locale_marker`]）だけ。
 pub fn parse_locale_option(t: &DashboardText, text: Option<&str>) -> Option<LocaleOption> {
@@ -305,7 +307,7 @@ pub fn parse_locale_option(t: &DashboardText, text: Option<&str>) -> Option<Loca
     }
     // 固定の正規表現は初回だけコンパイルする（LazyLock は初回参照時に 1 度だけ初期化され、スレッド安全）
     static RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?P<name>.+?)\s*[–—-]\s*(?P<code>[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*)(?P<rest>(?:\s|（|\().*)?$")
+        Regex::new(r"^(?P<name>.+?)\s*[–—-]\s*(?P<code>[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*)(?P<rest>(?:\s*[（(]|\s+[^\s–—-]).*)?$")
             .expect("固定の正規表現")
     });
     let caps = RE.captures(text.trim())?;
@@ -547,6 +549,8 @@ pub fn parse_status(t: &DashboardText, body_text: Option<&str>) -> Option<String
 /// ラベルの文言は text.rs から組み立てる（正規表現の特殊文字を含んでも壊れないよう escape する）。
 /// 区切りは半角の「:」と全角の「：」の両方を受け付ける（実画面の表記ゆれに備える）。
 /// `status_at_line_start` の言語（英語）は、ラベルを行頭（前の空白は可）に限る。
+/// 値は区切りと同じ行に限る。区切りの後ろの空白に改行を含めず、値は空白以外の文字で始める
+/// （値が空のとき、次の行を値として読まないため）。
 fn status_regex(t: &DashboardText) -> Regex {
     let prefix = if t.status_at_line_start {
         r"(?m)^[ \t]*"
@@ -554,7 +558,7 @@ fn status_regex(t: &DashboardText) -> Regex {
         ""
     };
     Regex::new(&format!(
-        r"{prefix}{}\s*[:：]\s*(?P<status>[^\n]+)",
+        r"{prefix}{}\s*[:：][^\S\n]*(?P<status>[^\s][^\n]*)",
         regex::escape(t.status_label)
     ))
     .expect("固定の正規表現")
