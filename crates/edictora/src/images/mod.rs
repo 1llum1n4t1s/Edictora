@@ -269,7 +269,19 @@ pub fn validate_image_file(slot: ImageSlot, path: &Path, place: &str) -> Result<
         )));
     }
     let bytes = std::fs::read(path).map_err(|e| read_error(&e))?;
-    let Some(info) = parse_png_header(&bytes) else {
+    validate_png_bytes(slot, &bytes, path, place)
+}
+
+/// 画像 1 枚の中身（バイト列）を検証し、ハッシュ付きで返す（誤りは `Config` エラー）。
+/// `path` はエラー文と戻り値に出すだけで、読まない（ファイルの読み込みは `validate_image_file` が行う）
+pub fn validate_png_bytes(
+    slot: ImageSlot,
+    bytes: &[u8],
+    path: &Path,
+    place: &str,
+) -> Result<ExpectedImageFile> {
+    let shown = path.display();
+    let Some(info) = parse_png_header(bytes) else {
         return Err(Error::Config(tr!(
             "images.the_image_is_not_a_png",
             place = place,
@@ -310,7 +322,7 @@ pub fn validate_image_file(slot: ImageSlot, path: &Path, place: &str) -> Result<
         )));
     }
     // 画素のダイジェスト。インターレースありなど、デコードできない PNG はここで弾く（比較できないため）
-    let pixel_sha256 = digest_for_slot(slot, &bytes).map_err(|e| {
+    let pixel_sha256 = digest_for_slot(slot, bytes).map_err(|e| {
         Error::Config(tr!(
             "images.the_image_cannot_be_decoded",
             place = place,

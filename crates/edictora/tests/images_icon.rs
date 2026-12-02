@@ -3,17 +3,22 @@
 //! アイコンは全言語共通の 1 枚で、他の画像と違って透過（RGBA）の PNG を許す。
 //! そのため画素のダイジェストは RGB だけでなくアルファ込みで求める（`png::pixel_digest_rgba`）。
 //! Chrome は開かない（ダッシュボード側の選び方は element_selectors.rs、書き込みの手順は image_service.rs）。
+//! 他のスロットと共通の検証（寸法・枚数・重複・ファイルの読み込み）は images_validation.rs。
 
 mod common;
+mod images_support;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use common::{ITEM_A, config_err, png_bytes, rgba_png, test_paths, work_dir, write_png};
+use common::{ITEM_A, Scratch, config_err, test_paths};
 use edictora::cli::args::parse;
 use edictora::cli::select_targets;
 use edictora::config::{self, EdictoraConfig};
 use edictora::images::png::pixel_digest_rgba;
-use edictora::images::{ImageSlot, build_expected_slot, validate_image_file};
+use edictora::images::{ImageSlot, build_expected_slot, validate_png_bytes};
+use images_support::{
+    flat_png, header_only, png_from_raw, png_with_idat, rgba_png, write_flat_png,
+};
 
 fn fixture(name: &str) -> Vec<u8> {
     let path: PathBuf = [
@@ -50,133 +55,211 @@ fn icon_pixels(size: u32) -> Vec<u8> {
 
 // ───────── アルファ込みの画素ダイジェスト ─────────
 
-#[test]
-fn 完全に透明な画素の色は無視し_見える画素の違いは検出する() {
-    let base = icon_pixels(8);
-    let digest = |px: &[u8]| pixel_digest_rgba(&rgba_png(8, 8, px)).unwrap();
-    let want = digest(&base);
-    let at = |x: usize, y: usize| (y * 8 + x) * 4;
+/// 8x8 のアイコン風の画素のダイジェスト（`edit` で画素を変えたもの）
+fn digest_of_edited(edit: impl FnOnce(&mut [u8], &dyn Fn(usize, usize) -> usize)) -> String {
+    let mut px = icon_pixels(8);
+    edit(&mut px, &|x, y| (y * 8 + x) * 4);
+    pixel_digest_rgba(&rgba_png(8, 8, &px)).unwrap()
+}
 
-    // 完全に透明（A=0）の画素の RGB は、再エンコードで変わりうるので比べない
-    let mut hidden = base.clone();
-    hidden[at(0, 0)..at(0, 0) + 3].copy_from_slice(&[200, 100, 50]);
-    assert_eq!(digest(&hidden), want);
-
-    // 半透明の画素の A・RGB、不透明の画素の RGB は比べる
-    let mut alpha = base.clone();
-    alpha[at(4, 0) + 3] = 252;
-    assert_ne!(digest(&alpha), want);
-    let mut semi_color = base.clone();
-    semi_color[at(4, 0)] ^= 1;
-    assert_ne!(digest(&semi_color), want);
-    let mut visible = base.clone();
-    visible[at(4, 4) + 1] ^= 1;
-    assert_ne!(digest(&visible), want);
-
-    // 透明だった画素が見えるようになれば別の画像
-    let mut revealed = base.clone();
-    revealed[at(0, 0) + 3] = 255;
-    assert_ne!(digest(&revealed), want);
+fn digest_of_original() -> String {
+    digest_of_edited(|_, _| {})
 }
 
 #[test]
-fn 不透明なrgbとrgbaは同じダイジェスト_グレーやインターレースは比較不能() {
+fn rgbaのダイジェストは幅と高さと画素のsha256() {
+    // 2x1: 不透明な 1 画素と、完全に透明な 1 画素（RGBA が 0 にそろう）。Python で `sha256(幅 BE4 + 高さ BE4 + RGBA)` を計算した値
+    let png = rgba_png(2, 1, &[10, 20, 30, 255, 200, 100, 50, 0]);
+    assert_eq!(
+        pixel_digest_rgba(&png).as_deref(),
+        Ok("A1C239948F3F56F08AFC3967B63B1CAB1EB2612E367F7CF69C59D4FA40D7FDCA")
+    );
+}
+
+#[test]
+fn rgbはアルファ255として数える() {
+    let png = png_from_raw(2, 1, 2, &[0, 10, 20, 30, 40, 50, 60]);
+    assert_eq!(
+        pixel_digest_rgba(&png).as_deref(),
+        Ok("810F1471AAA0B7A2E904AC1A916E091F74DC007C52D3EFEACB3D76BAE5177E6D")
+    );
+}
+
+#[test]
+fn 完全に透明な画素の色は再エンコードで変わりうるので比べない() {
+    let hidden =
+        digest_of_edited(|px, at| px[at(0, 0)..at(0, 0) + 3].copy_from_slice(&[200, 100, 50]));
+    assert_eq!(hidden, digest_of_original());
+}
+
+#[test]
+fn 半透明の画素のアルファが違う() {
+    let changed = digest_of_edited(|px, at| px[at(4, 0) + 3] = 252);
+    assert_ne!(changed, digest_of_original());
+}
+
+#[test]
+fn 半透明の画素の色が違う() {
+    let changed = digest_of_edited(|px, at| px[at(4, 0)] ^= 1);
+    assert_ne!(changed, digest_of_original());
+}
+
+#[test]
+fn 不透明の画素の色が違う() {
+    let changed = digest_of_edited(|px, at| px[at(4, 4) + 1] ^= 1);
+    assert_ne!(changed, digest_of_original());
+}
+
+#[test]
+fn 透明だった画素が見えるようになる() {
+    let changed = digest_of_edited(|px, at| px[at(0, 0) + 3] = 255);
+    assert_ne!(changed, digest_of_original());
+}
+
+#[test]
+fn 不透明なrgbとrgbaは同じダイジェスト() {
     assert_eq!(
         pixel_digest_rgba(&fixture("rgb-avg.png")),
         pixel_digest_rgba(&fixture("rgba-opaque.png"))
     );
+}
+
+#[test]
+fn 透過のあるrgbaも比較できる() {
     assert!(pixel_digest_rgba(&fixture("rgba-transparent.png")).is_ok());
-    assert!(
-        pixel_digest_rgba(&fixture("gray.png"))
-            .unwrap_err()
-            .contains("color type")
+}
+
+#[test]
+fn グレーは比較不能() {
+    assert_eq!(
+        pixel_digest_rgba(&fixture("gray.png")),
+        Err("unsupported PNG color type 0".to_string())
     );
-    assert!(
-        pixel_digest_rgba(&fixture("rgb-interlaced.png"))
-            .unwrap_err()
-            .contains("interlace")
+}
+
+#[test]
+fn インターレースは比較不能() {
+    assert_eq!(
+        pixel_digest_rgba(&fixture("rgb-interlaced.png")),
+        Err(
+            "unsupported PNG (bit depth 8, interlace 1); only 8-bit non-interlaced is supported"
+                .to_string()
+        )
     );
-    assert!(pixel_digest_rgba(b"").is_err());
-    assert!(pixel_digest_rgba(b"not a png").is_err());
+}
+
+#[test]
+fn pngでない入力は比較不能() {
+    assert_eq!(
+        pixel_digest_rgba(b"not a png"),
+        Err("not a PNG file".to_string())
+    );
 }
 
 // ───────── スロットのモデルと正本の検証 ─────────
 
+fn validate_icon(bytes: &[u8]) -> edictora::Result<edictora::images::ExpectedImageFile> {
+    validate_png_bytes(ImageSlot::Icon, bytes, Path::new("img.png"), "place")
+}
+
 #[test]
-fn アイコンは128x128のrgbかrgbaを通し_ほかの寸法や色種別は通さない() {
-    let dir = work_dir("icon-validate");
-    // RGB（色種別 2）・RGBA（色種別 6、透過あり）の 128x128
-    let rgb = write_png(&dir, "rgb.png", 128, 128, 2, 8, 1);
-    let rgba_path = dir.join("rgba.png");
-    std::fs::write(&rgba_path, rgba_png(128, 128, &icon_pixels(128))).unwrap();
-    let rgb_file = validate_image_file(ImageSlot::Icon, &rgb, "place").unwrap();
-    let rgba_file = validate_image_file(ImageSlot::Icon, &rgba_path, "place").unwrap();
-    assert_eq!(rgb_file.pixel_sha256.len(), 64);
+fn アイコンは128x128のrgbを通す() {
+    let bytes = flat_png(128, 128, 2, 8, 1);
     assert_eq!(
-        rgba_file.pixel_sha256,
-        pixel_digest_rgba(&rgba_png(128, 128, &icon_pixels(128))).unwrap()
-    );
-    assert_ne!(rgb_file.pixel_sha256, rgba_file.pixel_sha256);
-
-    // 寸法違い（小タイルの寸法・1 画素違い）
-    let tile = write_png(&dir, "tile.png", 440, 280, 2, 8, 1);
-    let msg = config_err(validate_image_file(ImageSlot::Icon, &tile, "place"));
-    assert!(msg.contains("440x280") && msg.contains("128x128"), "{msg}");
-    let odd = write_png(&dir, "odd.png", 129, 128, 2, 8, 1);
-    assert!(config_err(validate_image_file(ImageSlot::Icon, &odd, "p")).contains("129x128"));
-
-    // 16 ビット・インターレースは通らない
-    let deep = write_png(&dir, "deep.png", 128, 128, 2, 16, 1);
-    let msg = config_err(validate_image_file(ImageSlot::Icon, &deep, "p"));
-    assert!(msg.contains("RGB") && msg.contains("16"), "{msg}");
-    let mut bytes = png_bytes(128, 128, 2, 8, 1);
-    bytes[28] = 1;
-    let interlaced = dir.join("interlaced.png");
-    std::fs::write(&interlaced, bytes).unwrap();
-    assert!(
-        config_err(validate_image_file(ImageSlot::Icon, &interlaced, "p")).contains("デコード")
-    );
-
-    // 色種別 0（グレー）は通らない
-    let mut gray = png_bytes(128, 128, 2, 8, 1);
-    gray[25] = 0;
-    let gray_path = dir.join("gray.png");
-    std::fs::write(&gray_path, gray).unwrap();
-    assert!(config_err(validate_image_file(ImageSlot::Icon, &gray_path, "p")).contains("RGB"));
-
-    // 透過を許すのはアイコンだけ（小タイルの RGBA は従来どおり弾く）
-    let rgba_tile = write_png(&dir, "rgba-tile.png", 440, 280, 6, 8, 1);
-    assert!(
-        config_err(validate_image_file(ImageSlot::SmallTile, &rgba_tile, "p"))
-            .contains("24 ビット")
+        validate_icon(&bytes).unwrap().pixel_sha256,
+        pixel_digest_rgba(&bytes).unwrap()
     );
 }
 
 #[test]
-fn アイコンは1枚だけ() {
-    let dir = work_dir("icon-count");
-    let a = write_png(&dir, "a.png", 128, 128, 2, 8, 1);
-    let b = write_png(&dir, "b.png", 128, 128, 2, 8, 2);
-    let slot = build_expected_slot(ImageSlot::Icon, None, std::slice::from_ref(&a), "p").unwrap();
+fn アイコンは128x128の透過のあるrgbaを通す() {
+    let bytes = rgba_png(128, 128, &icon_pixels(128));
     assert_eq!(
-        (slot.slot, slot.locale.clone(), slot.files.len()),
-        (ImageSlot::Icon, None, 1)
+        validate_icon(&bytes).unwrap().pixel_sha256,
+        pixel_digest_rgba(&bytes).unwrap()
     );
-    assert_eq!(slot.label(), "ショップ アイコン");
-    assert!(build_expected_slot(ImageSlot::Icon, None, &[a, b], "p").is_err());
-    assert!(build_expected_slot(ImageSlot::Icon, None, &[], "p").is_err());
+}
+
+#[test]
+fn アイコンは寸法が違えば通らない() {
+    assert_eq!(
+        config_err(validate_icon(&header_only(440, 280, 8, 2))),
+        "画像の寸法 440x280 は使えません（使える寸法: 128x128）: img.png（place）"
+    );
+}
+
+#[test]
+fn アイコンは1画素違っても通らない() {
+    assert_eq!(
+        config_err(validate_icon(&header_only(129, 128, 8, 2))),
+        "画像の寸法 129x128 は使えません（使える寸法: 128x128）: img.png（place）"
+    );
+}
+
+#[test]
+fn アイコンは16ビットを通さない() {
+    assert_eq!(
+        config_err(validate_icon(&header_only(128, 128, 16, 2))),
+        "アイコンの PNG は 8 ビットの RGB か RGBA（透過可）にしてください（ビット深度 16・色タイプ 2）: img.png（place）"
+    );
+}
+
+#[test]
+fn アイコンはグレーを通さない() {
+    assert_eq!(
+        config_err(validate_icon(&header_only(128, 128, 8, 0))),
+        "アイコンの PNG は 8 ビットの RGB か RGBA（透過可）にしてください（ビット深度 8・色タイプ 0）: img.png（place）"
+    );
+}
+
+#[test]
+fn アイコンはインターレースを通さない() {
+    assert_eq!(
+        config_err(validate_icon(&png_with_idat(128, 128, 8, 2, 1, &[]))),
+        "画像をデコードできません（8 ビット・インターレースなしの PNG だけ使えます）: img.png（place）: unsupported PNG (bit depth 8, interlace 1); only 8-bit non-interlaced is supported"
+    );
+}
+
+#[test]
+fn アイコンは1枚だけ通る() {
+    let dir = Scratch::new("icon-count-one");
+    let a = write_flat_png(&dir, "a.png", 128, 128, 1);
+    let slot =
+        build_expected_slot(ImageSlot::Icon, None, std::slice::from_ref(&a), "place").unwrap();
+    assert_eq!(
+        (
+            slot.slot,
+            slot.locale.clone(),
+            slot.files.len(),
+            slot.label()
+        ),
+        (ImageSlot::Icon, None, 1, "ショップ アイコン".to_string())
+    );
+}
+
+#[test]
+fn アイコンは2枚を通さない() {
+    let dir = Scratch::new("icon-count-two");
+    let paths = vec![
+        write_flat_png(&dir, "a.png", 128, 128, 1),
+        write_flat_png(&dir, "b.png", 128, 128, 2),
+    ];
+    assert_eq!(
+        config_err(build_expected_slot(ImageSlot::Icon, None, &paths, "place")),
+        "画像の枚数が 2 枚です（1〜1 枚まで）（place）"
+    );
 }
 
 // ───────── 設定（images.icon）と対象の絞り込み ─────────
 
 struct Ctx {
-    dir: PathBuf,
+    dir: Scratch,
 }
 
 impl Ctx {
     /// repo/icons/icon-128.png（透過あり RGBA）と、小タイル・スクリーンショット
     fn new(name: &str) -> Ctx {
-        let dir = work_dir(name);
+        let dir = Scratch::new(name);
         let repo = dir.join("repo");
         std::fs::create_dir_all(repo.join("icons")).unwrap();
         std::fs::write(
@@ -191,9 +274,9 @@ impl Ctx {
         .unwrap();
         std::fs::write(repo.join("listing.txt"), "■ 説明\n本文です\n■ カテゴリ\n").unwrap();
         let images = repo.join("images");
-        write_png(&images, "tile-small.png", 440, 280, 2, 8, 1);
-        write_png(&images.join("en"), "screenshot-01.png", 640, 400, 2, 8, 2);
-        write_png(&images.join("ja"), "screenshot-01.png", 640, 400, 2, 8, 3);
+        write_flat_png(&images, "tile-small.png", 440, 280, 1);
+        write_flat_png(&images.join("en"), "screenshot-01.png", 640, 400, 2);
+        write_flat_png(&images.join("ja"), "screenshot-01.png", 640, 400, 3);
         Ctx { dir }
     }
 
@@ -231,35 +314,71 @@ fn slots_of(ctx: &Ctx, args: &[&str]) -> Vec<(ImageSlot, Option<String>)> {
 }
 
 #[test]
-fn iconを読む_パスは絶対パスになり_書いていなければ対象外() {
-    let ctx = Ctx::new("icon-config");
+fn iconのパスは絶対パスになる() {
+    let ctx = Ctx::new("icon-config-path");
     let config = ctx.parse(WITH_ICON).unwrap();
-    let images = config.items[0].images.as_ref().unwrap();
-    let icon = images.icon.as_ref().unwrap();
-    assert!(icon.is_absolute() && icon.ends_with("icon-128.png"));
-
-    // icon だけでも images として成立する（画像だけのアイテム）
-    let only = ctx.parse(r#"{ "icon": "icons/icon-128.png" }"#).unwrap();
-    let images = only.items[0].images.as_ref().unwrap();
-    assert!(images.icon.is_some() && images.small_tile.is_none());
-
-    // 書いていなければ対象外（アイコンを勝手に足さない）
-    let none = ctx
-        .parse(r#"{ "smallTile": "images/tile-small.png" }"#)
+    let icon = config.items[0]
+        .images
+        .as_ref()
+        .unwrap()
+        .icon
+        .clone()
         .unwrap();
-    assert!(none.items[0].images.as_ref().unwrap().icon.is_none());
+    assert_eq!(
+        icon,
+        ctx.dir.join("repo").join("icons").join("icon-128.png")
+    );
 }
 
 #[test]
-fn iconの誤りは設定エラー() {
-    let ctx = Ctx::new("icon-config-errors");
-    let err = |images: &str| config_err(ctx.parse(images));
-    assert!(err(r#"{ "icon": "icons/none.png" }"#).contains("none.png"));
-    assert!(err(r#"{ "icon": "" }"#).contains("icon"));
-    assert!(err(r#"{ "icon": ["icons/icon-128.png"] }"#).contains("icon"));
-    // 空の images は、icon も含めて 1 つ以上を求める
-    assert!(err("{}").contains("icon"));
+fn iconだけでもimagesとして成立する() {
+    let ctx = Ctx::new("icon-config-only");
+    let config = ctx.parse(r#"{ "icon": "icons/icon-128.png" }"#).unwrap();
+    let images = config.items[0].images.as_ref().unwrap();
+    assert_eq!(
+        (images.icon.is_some(), images.small_tile.is_some()),
+        (true, false)
+    );
+}
+
+#[test]
+fn iconを書いていなければ対象外() {
+    // アイコンを勝手に足さない
+    let ctx = Ctx::new("icon-config-absent");
+    let config = ctx
+        .parse(r#"{ "smallTile": "images/tile-small.png" }"#)
+        .unwrap();
+    assert_eq!(config.items[0].images.as_ref().unwrap().icon, None);
+}
+
+#[test]
+fn iconのファイルが無い() {
+    let ctx = Ctx::new("icon-config-missing");
+    assert!(config_err(ctx.parse(r#"{ "icon": "icons/none.png" }"#)).contains("none.png"));
+}
+
+#[test]
+fn iconが空文字列() {
+    let ctx = Ctx::new("icon-config-empty");
+    assert!(config_err(ctx.parse(r#"{ "icon": "" }"#)).contains("icon"));
+}
+
+#[test]
+fn iconが配列() {
+    let ctx = Ctx::new("icon-config-array");
+    assert!(config_err(ctx.parse(r#"{ "icon": ["icons/icon-128.png"] }"#)).contains("icon"));
+}
+
+#[test]
+fn 空のimagesはiconも含めて1つ以上を求める() {
+    let ctx = Ctx::new("icon-config-no-images");
+    assert!(config_err(ctx.parse("{}")).contains("icon"));
+}
+
+#[test]
+fn iconの寸法の検証は対象にしたときに行い_設定上の場所を示す() {
     // 置いたあとの検証（寸法）は対象にしたときに行う。エラー文に設定上の場所（images.icon）が出る
+    let ctx = Ctx::new("icon-config-size");
     let config = ctx.parse(r#"{ "icon": "icons/icon-48.png" }"#).unwrap();
     let msg = config_err(select_targets(
         &config,
@@ -272,9 +391,9 @@ fn iconの誤りは設定エラー() {
 }
 
 #[test]
-fn アイコンは処理順の先頭で_image_scopeはglobalに含め_localizedには含めない() {
-    let ctx = Ctx::new("icon-scope");
+fn 既定ではアイコンが処理順の先頭() {
     // 既定（all）: アイコン → 小タイル → 全言語向け → ローカライズ版
+    let ctx = Ctx::new("icon-scope-all");
     assert_eq!(
         slots_of(&ctx, &["diff", "--only", "images"]),
         vec![
@@ -284,7 +403,11 @@ fn アイコンは処理順の先頭で_image_scopeはglobalに含め_localized�
             (ImageSlot::LocalizedScreenshots, Some("ja".to_string())),
         ]
     );
-    // global: アイコンを含む（全言語共通の欄）
+}
+
+#[test]
+fn image_scopeがglobalならアイコンを含む() {
+    let ctx = Ctx::new("icon-scope-global");
     assert_eq!(
         slots_of(
             &ctx,
@@ -296,7 +419,11 @@ fn アイコンは処理順の先頭で_image_scopeはglobalに含め_localized�
             (ImageSlot::GlobalScreenshots, None),
         ]
     );
-    // localized: アイコンを含まない
+}
+
+#[test]
+fn image_scopeがlocalizedならアイコンを含まない() {
+    let ctx = Ctx::new("icon-scope-localized");
     assert_eq!(
         slots_of(
             &ctx,
@@ -304,8 +431,18 @@ fn アイコンは処理順の先頭で_image_scopeはglobalに含め_localized�
         ),
         vec![(ImageSlot::LocalizedScreenshots, Some("ja".to_string()))]
     );
-    // --locale はローカライズ版だけを絞る（アイコンは言語に関係なく対象のまま）
-    let by_locale = slots_of(&ctx, &["diff", "--only", "images", "--locale", "ja"]);
-    assert_eq!(by_locale[0], (ImageSlot::Icon, None));
-    assert_eq!(by_locale.len(), 4);
+}
+
+#[test]
+fn localeはローカライズ版だけを絞りアイコンは言語に関係なく対象のまま() {
+    let ctx = Ctx::new("icon-scope-locale");
+    assert_eq!(
+        slots_of(&ctx, &["diff", "--only", "images", "--locale", "ja"]),
+        vec![
+            (ImageSlot::Icon, None),
+            (ImageSlot::SmallTile, None),
+            (ImageSlot::GlobalScreenshots, None),
+            (ImageSlot::LocalizedScreenshots, Some("ja".to_string())),
+        ]
+    );
 }
