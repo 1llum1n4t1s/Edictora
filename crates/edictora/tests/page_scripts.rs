@@ -1,4 +1,7 @@
-//! 埋め込んだページ内スクリプト（page-scripts/dist/edictora.js）の組み立てを確かめる。Rust 版で足したテスト。
+//! 埋め込んだページ内スクリプト（page-scripts/dist/edictora.js）の組み立てと、Rust 側との取り決めを確かめる。Rust 版で足したテスト。
+//!
+//! ページ内スクリプトそのものの振る舞い（何を集め、何を返すか）は、page-scripts の `bun test`（偽 DOM）が確かめる。
+//! ここは Rust だけが両側を見られるもの（定数・キー名の一致、式の組み立て、ページ側が持ってはいけないもの）に絞る。
 
 use edictora::dashboard::page_scripts::{
     BUNDLE, GUIDE_PLACEHOLDER, collect, collect_slot, element, kinds, prelude, value,
@@ -9,47 +12,163 @@ use edictora::dashboard::selectors::{
 use edictora::dashboard::text::{EN, JA};
 use serde_json::json;
 
-#[test]
-fn 案内通知の語が無い言語ではnullを差し込む() {
-    // 空文字だと includes("") が常に真になり、すべてのダイアログが除外されるので null にする
-    let p = prelude(&EN);
-    assert!(!p.contains(GUIDE_PLACEHOLDER));
-    assert!(p.contains("const GUIDE = null;"));
-    assert!(!p.contains("ガイドやヒント"));
-    // ページ側は null を「除外しない」として扱う
-    assert!(BUNDLE.contains("GUIDE !== null && text(d).includes(GUIDE)"));
-    // 言語ごとに別の導入部
-    assert_ne!(prelude(&JA), prelude(&EN));
+/// `window.__edictora.<call>` を評価する式（導入部つき）の期待値
+fn expression(prelude: &str, call: &str) -> String {
+    format!("(() => {{\n{prelude}\nreturn window.__edictora.{call};\n}})()")
 }
 
-#[test]
-fn ページ内スクリプトの固定の印がrust側と一致する() {
-    // 利用者向けの文は Rust 側で作るので、ページ側は固定の印だけを返す（日本語の文を持たない）
-    assert!(BUNDLE.contains(&format!("\"{ELEMENT_GONE_MARKER}\" + kind")));
-    assert!(BUNDLE.contains(&format!("\"{OFFSCREEN_COVER}\"")));
-    assert!(!BUNDLE.contains("要素が画面から消えました"));
-    // 導入は1回だけ: window.__edictora が既にあれば作り直さない（収集した要素の store を評価間で保つ）
-    assert!(BUNDLE.contains("if (!host.__edictora)"));
-    assert!(BUNDLE.contains("var host = window;"));
-    // 一覧の選択肢の種類名が Rust 側と一致し、ページ側は情報を返すだけ
-    assert_eq!(kinds::LISTBOX_OPTION, "listboxOption");
-    assert!(BUNDLE.contains("listboxOption"));
-    assert!(collect(&JA, kinds::LISTBOX_OPTION).contains("collect(\"listboxOption\")"));
-    // 選択肢の値を返すキー名が Rust 側（selectors.rs の "dataValue"）と一致する
-    assert!(BUNDLE.contains("dataValue: "));
-    // どの選択肢を選ぶかの判断をページ側に持たない（カテゴリの文言・キーを埋め込まない）
-    assert!(!BUNDLE.contains("カテゴリ"));
-    assert!(!BUNDLE.contains("CATEGORY_"));
-    // 式は種類と位置だけを埋め込む
-    let e = collect(&JA, kinds::TEXT_INPUT);
-    assert!(
-        e.trim_end()
-            .ends_with("return window.__edictora.collect(\"textInput\");\n})()")
-    );
-    let v = value(&JA, kinds::TEXTAREA, 3);
-    assert!(v.contains("return window.__edictora.value(\"textarea\", 3);"));
+mod prelude_導入部 {
+    use super::*;
+
+    #[test]
+    fn 案内通知の語がある言語ではその文言を差し込む() {
+        let guide = "\"ガイドやヒント\"";
+
+        assert_eq!(prelude(&JA), BUNDLE.replace(GUIDE_PLACEHOLDER, guide));
+    }
+
+    #[test]
+    fn 案内通知の語が無い言語ではnullを差し込む() {
+        // 空文字だと includes("") が常に真になり、すべてのダイアログが除外されるので null にする
+        assert_eq!(prelude(&EN), BUNDLE.replace(GUIDE_PLACEHOLDER, "null"));
+    }
+
+    #[test]
+    fn 差し込み位置の印は残らない() {
+        assert!(!prelude(&EN).contains(GUIDE_PLACEHOLDER));
+    }
+
+    #[test]
+    fn 言語ごとに別の導入部() {
+        assert_ne!(prelude(&JA), prelude(&EN));
+    }
 }
 
+mod 式の組み立て {
+    use super::*;
+
+    #[test]
+    fn collect_種類名だけを埋め込む() {
+        assert_eq!(
+            collect(&JA, kinds::TEXT_INPUT),
+            expression(prelude(&JA), "collect(\"textInput\")")
+        );
+    }
+
+    #[test]
+    fn collect_画像の入力の種類名も同じ形() {
+        assert_eq!(
+            collect(&JA, kinds::FILE_INPUT),
+            expression(prelude(&JA), "collect(\"fileInput\")")
+        );
+    }
+
+    #[test]
+    fn collect_slot_種類名とスロットの位置を埋め込む() {
+        assert_eq!(
+            collect_slot(&JA, kinds::IMAGE_BUTTON, 2),
+            expression(prelude(&JA), "collectSlot(\"imageButton\", 2)")
+        );
+    }
+
+    #[test]
+    fn element_種類名と位置を埋め込み_ファイルのパスは入らない() {
+        assert_eq!(
+            element(&JA, kinds::FILE_INPUT, 4),
+            expression(prelude(&JA), "element(\"fileInput\", 4)")
+        );
+    }
+
+    #[test]
+    fn value_種類名と位置を埋め込む() {
+        assert_eq!(
+            value(&JA, kinds::TEXTAREA, 3),
+            expression(prelude(&JA), "value(\"textarea\", 3)")
+        );
+    }
+
+    #[test]
+    fn 式の導入部は画面の言語のもの() {
+        assert_eq!(
+            collect(&EN, kinds::BUTTON),
+            expression(prelude(&EN), "collect(\"button\")")
+        );
+    }
+}
+
+mod ページ側との取り決め {
+    use super::*;
+
+    #[test]
+    fn 要素が消えた印はページ側が返す形と一致する() {
+        // 利用者向けの文は Rust 側で作るので、ページ側は固定の印と種類名だけを投げる
+        assert!(BUNDLE.contains(&format!("\"{ELEMENT_GONE_MARKER}\" + kind")));
+    }
+
+    #[test]
+    fn 画面の外の印はページ側が返す形と一致する() {
+        assert!(BUNDLE.contains(&format!("\"{OFFSCREEN_COVER}\"")));
+    }
+
+    #[test]
+    fn 要素の種類名はページ側の収集の種類と一致する() {
+        let names = [
+            kinds::COMBOBOX,
+            kinds::OPTION,
+            kinds::BUTTON,
+            kinds::TEXTAREA,
+            kinds::TEXT_INPUT,
+            kinds::DIALOG_BUTTON,
+            kinds::DIALOG_CHECKBOX,
+            kinds::CHECKBOX,
+            kinds::FILE_INPUT,
+            kinds::SLOT_IMAGE,
+            kinds::IMAGE_BUTTON,
+            kinds::LISTBOX_OPTION,
+        ];
+
+        let missing: Vec<&str> = names
+            .into_iter()
+            .filter(|k| !BUNDLE.contains(&format!("{k}: ")))
+            .collect();
+
+        assert_eq!(missing, Vec::<&str>::new());
+    }
+
+    #[test]
+    fn 選択肢の値を返すキー名はselectors側の読み取りと一致する() {
+        assert!(BUNDLE.contains("dataValue: "));
+    }
+
+    #[test]
+    fn ページ側は日本語の利用者向けの文を持たない() {
+        assert!(!BUNDLE.contains("要素が画面から消えました"));
+    }
+
+    #[test]
+    fn ページ側は選択肢を選ぶ判断を持たない_カテゴリの文言() {
+        assert!(!BUNDLE.contains("カテゴリ"));
+    }
+
+    #[test]
+    fn ページ側は選択肢を選ぶ判断を持たない_カテゴリのキー() {
+        assert!(!BUNDLE.contains("CATEGORY_"));
+    }
+
+    #[test]
+    fn ページ側は要素をクリックしない() {
+        // 押すのは CDP の実際のマウス入力（ページ内スクリプトから .click() しない）
+        assert!(!BUNDLE.contains(".click()"));
+    }
+
+    #[test]
+    fn ページ側は画像をアップロードや並べ替えで直接操作しない() {
+        assert!(!BUNDLE.contains("DataTransfer"));
+    }
+}
+
+// selectors.rs の parse_elements / parse_strings のテスト（element_selectors から移した assertion を含む）。
+// 対象の実装は selectors.rs（別の単位の担当範囲）なので、形は変えず、そちらのテストへ移す提案を報告する
 #[test]
 fn 収集結果の変換() {
     let elements = parse_elements(&json!([
@@ -96,36 +215,4 @@ fn 収集結果の変換() {
     assert_eq!(elements[1].checked, Some(true));
     assert!(parse_elements(&json!(null)).is_empty());
     assert_eq!(parse_strings(&json!(["a", 1, "b"])), vec!["a", "", "b"]);
-}
-
-#[test]
-fn 画像の収集関数を持ち_srcが空のimgは数えない() {
-    assert!(BUNDLE.contains("collectSlot"));
-    assert!(BUNDLE.contains("input[type=file]"));
-    // 削除したスロットに残る src の空の img を 1 枚と数えない（2026-11-15 の実画面）
-    assert!(BUNDLE.contains("realImages"));
-    assert!(BUNDLE.contains("img"));
-    // 画像の操作（削除・アップロード・並べ替え）をページ内スクリプトから直接行わない
-    assert!(!BUNDLE.contains(".click()"));
-    assert!(!BUNDLE.contains("DataTransfer"));
-    // 画像用の式は種類と位置だけを埋め込む
-    let e = collect(&JA, kinds::FILE_INPUT);
-    assert!(e.contains("return window.__edictora.collect(\"fileInput\");"));
-    let s = collect_slot(&JA, kinds::IMAGE_BUTTON, 2);
-    assert!(s.contains("return window.__edictora.collectSlot(\"imageButton\", 2);"));
-    let el = element(&JA, kinds::FILE_INPUT, 4);
-    assert!(el.contains("return window.__edictora.element(\"fileInput\", 4);"));
-    // ファイルのパスは式に入らない（set_file_input_files が CDP の引数で渡す）
-    assert!(!el.contains(".png"));
-}
-
-#[test]
-fn チェックボックスの収集はダイアログの外だけで_クリックはページ側で行わない() {
-    // 「プライバシー」タブのデータ使用・宣誓のチェックボックス（ダイアログの外）
-    assert!(BUNDLE.contains("checkbox: () =>"));
-    assert!(BUNDLE.contains("input[type=checkbox], [role=checkbox]"));
-    let e = collect(&JA, kinds::CHECKBOX);
-    assert!(e.contains("return window.__edictora.collect(\"checkbox\");"));
-    // 押すのは CDP の実際のマウス入力（ページ内スクリプトから .click() しない）
-    assert!(!BUNDLE.contains(".click()"));
 }
