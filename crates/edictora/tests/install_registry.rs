@@ -299,6 +299,34 @@ fn 同じ名前で別の場所の更新用exeを指すRunの値は上書きも�
 }
 
 #[test]
+fn 非ASCIIの値と長い値を往復できる() {
+    let hive = private_hive("registry-wide-values");
+    // 非 ASCII（サロゲートペアを含む）
+    let japanese = r#""C:\Users\太郎😀\AppData\Local\Edictora\current\edictora-updater.exe""#;
+    write_string_value(&hive, RUN_SUBKEY, "Edictora Updater", japanese, REG_SZ).unwrap();
+    assert_eq!(
+        read_run_value(&hive, RUN_SUBKEY, "Edictora Updater").unwrap(),
+        Some(japanese.to_string())
+    );
+    // 初回の問い合わせの大きさに収まらない長い PATH（既存の要素は 1 文字も変えず、要素を足せる）
+    let long = (0..400)
+        .map(|n| format!(r"C:\Long\Path\Number{n}"))
+        .collect::<Vec<_>>()
+        .join(";");
+    write_string_value(&hive, ENVIRONMENT_SUBKEY, PATH_VALUE, &long, REG_EXPAND_SZ).unwrap();
+    assert_eq!(
+        read_path_value(&hive, ENVIRONMENT_SUBKEY).unwrap(),
+        Some((long.clone(), REG_EXPAND_SZ))
+    );
+    let reg = registration_for(&root_path());
+    register(&hive, RUN_SUBKEY, ENVIRONMENT_SUBKEY, &reg).unwrap();
+    assert_eq!(
+        read_path_value(&hive, ENVIRONMENT_SUBKEY).unwrap(),
+        Some((format!(r"{long};{ROOT}\current"), REG_EXPAND_SZ))
+    );
+}
+
+#[test]
 fn 指す先の更新用exeが消えた古いRunの値は自分の登録で上書きする() {
     let hive = private_hive("registry-stale-updater");
     let reg = registration_for(&root_path());
