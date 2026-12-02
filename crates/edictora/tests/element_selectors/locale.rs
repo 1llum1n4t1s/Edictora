@@ -163,6 +163,25 @@ mod parse_locale_option {
     fn 英語のコードのない行() {
         assert_eq!(parse_locale_option(&EN, Some("Language")), None);
     }
+
+    // 言語名の中にハイフンがあると、最初のハイフンを区切りと読む（現状の挙動を固定する）。
+    // 本来は区切りの「 – 」より後ろの末尾がコード。下の ignore のテストが正しい挙動。
+    #[test]
+    fn 現状は名前の中のハイフンで名前とコードを誤って分ける() {
+        assert_eq!(
+            parse_locale_option(&EN, Some("Foo-Bar – en")),
+            option("Foo", "Bar", false)
+        );
+    }
+
+    #[test]
+    #[ignore = "言語名にハイフンを含むと名前とコードを取り違える（selectors/mod.rs の正規表現が最初の区切りで止まる）。直したら外す"]
+    fn 名前の中のハイフンがあっても末尾をコードにする() {
+        assert_eq!(
+            parse_locale_option(&EN, Some("Foo-Bar – en")),
+            option("Foo-Bar", "en", false)
+        );
+    }
 }
 
 mod current_locale_code {

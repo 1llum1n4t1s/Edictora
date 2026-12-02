@@ -1,7 +1,7 @@
 // Edictora がダッシュボードのページ内で Runtime.evaluate するスクリプト（C# 版 PageScripts.cs の Prelude を移植したもの）。
 //
 // 役割: 要素の「収集」と「1 要素への単純な操作」だけを行う。
-// - どの要素を選ぶかは Rust 側（crates/edictora/src/dashboard/selectors.rs）で判断する。ブラウザなしでテストするため。
+// - どの要素を選ぶかは Rust 側（crates/edictora/src/dashboard/selectors/mod.rs）で判断する。ブラウザなしでテストするため。
 // - 収集した要素はページ側の一時配列（store）に保持し、Rust からは種類と位置（index）で指す。
 //   ページが描き直されて要素が消えていたら、操作時にエラーにする（別の要素を誤って操作しない）。
 // - スクリプトには利用者の入力値を埋め込まない。書き込む文字列は CDP の Input.insertText で渡す（注入の心配がない）。
@@ -15,7 +15,7 @@
 // （空文字だと includes("") が常に真になり、すべてのダイアログが除外されてしまうため null で表す）。
 //
 // このスクリプトは利用者に見せる出力の言語を知らない。利用者向けの文になる例外・値は固定の印だけを返し、
-// Rust 側（dashboard/selectors.rs の ELEMENT_GONE_MARKER・OFFSCREEN_COVER）で日本語か英語の文に直す。
+// Rust 側（dashboard/selectors/mod.rs の ELEMENT_GONE_MARKER・OFFSCREEN_COVER）で日本語か英語の文に直す。
 
 declare const __EDICTORA_GUIDE__: string | null;
 
@@ -301,7 +301,7 @@ function createApi(): EdictoraApi {
   };
 
   // listboxOption 用。ラベルは所属する一覧の aria-label / aria-labelledby（祖先の文字列は混ぜない）、
-  // 枠の大きさは一覧のもの（開いたかの判定に使う）。選ぶ判断は Rust 側（selectors.rs のカテゴリの関数）
+  // 枠の大きさは一覧のもの（開いたかの判定に使う）。選ぶ判断は Rust 側（selectors/category.rs のカテゴリの関数）
   const optionInfo = (el: Element, i: number): ElementInfo => {
     const lists = [...document.querySelectorAll("[role=listbox]")];
     const list = el.closest("[role=listbox]");
@@ -332,7 +332,7 @@ function createApi(): EdictoraApi {
 
   const get = (kind: Kind, i: number): FormLike => {
     const el = (store[kind] || [])[i];
-    // 文は Rust 側で作る（selectors.rs の ELEMENT_GONE_MARKER と同じ印）
+    // 文は Rust 側で作る（selectors/mod.rs の ELEMENT_GONE_MARKER と同じ印）
     if (!el || !el.isConnected) throw new Error("EDICTORA_ELEMENT_GONE:" + kind);
     return el as FormLike;
   };
@@ -612,7 +612,7 @@ function createApi(): EdictoraApi {
       // 覆っている要素の説明。クラス名は画面の更新で変わるので使わず、役割・ラベル・文言だけにする。
       // 文言は 1 行にまとめて先頭 40 文字まで（長い本文を出さない）
       const describe = (n: Element | null): string | null => {
-        // 文は Rust 側で作る（selectors.rs の OFFSCREEN_COVER と同じ印）
+        // 文は Rust 側で作る（selectors/mod.rs の OFFSCREEN_COVER と同じ印）
         if (!n) return "__EDICTORA_OFFSCREEN__";
         const role = n.getAttribute("role");
         const kind = role ? `${n.tagName.toLowerCase()}[role=${role}]` : n.tagName.toLowerCase();

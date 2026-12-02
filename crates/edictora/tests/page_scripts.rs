@@ -167,8 +167,8 @@ mod ページ側との取り決め {
     }
 }
 
-// selectors.rs の parse_elements / parse_strings のテスト（element_selectors から移した assertion を含む）。
-// 対象の実装は selectors.rs（別の単位の担当範囲）なので、形は変えず、そちらのテストへ移す提案を報告する
+// selectors/mod.rs の parse_elements / parse_strings のテスト（element_selectors から移した assertion を含む）。
+// 対象の実装は selectors/mod.rs（別の単位の担当範囲）なので、形は変えず、そちらのテストへ移す提案を報告する
 #[test]
 fn 収集結果の変換() {
     let elements = parse_elements(&json!([

@@ -13,7 +13,7 @@ crates/edictora/
 │  ├─ images/         … mod.rs（モデル・正本の検証・画素ダイジェストの比較）/ png.rs（PNG デコード。zlib 展開は自前）/ fetch.rs（原本の取得。trait `ImageFetcher`）
 │  ├─ privacy/        … 「プライバシー」タブのモデル・本文の検証・比較（権限の一覧の照合を含む）。画面操作は持たない
 │  ├─ listing/        … 欄・正本と現在値のモデル・完全一致の比較 / text_diff.rs（行差分）/ category.rs（カテゴリのキーと data-value の対応表・比較）
-│  ├─ dashboard/      … urls.rs / text.rs（画面の文言）/ page_scripts.rs（埋め込み JS の呼び出し）/ selectors.rs（要素の選択）
+│  ├─ dashboard/      … urls.rs / text.rs（画面の文言）/ page_scripts.rs（埋め込み JS の呼び出し）/ selectors/（要素の選択。mod.rs・images.rs・category.rs・privacy.rs）
 │  │                    write_gate.rs（書き込み可否）/ item_page.rs（1 操作ずつの実装）/ browser.rs（接続とログイン確認）
 │  │                    mod.rs の trait `EditorPage`（共通）/ `ListingPage`（テキストと審査送信）/ `ImagePage`（画像。審査送信なし）/ `PrivacyPage`（プライバシー。審査送信なし）が手順と画面操作の境目
 │  ├─ net/winhttp.rs  … WinHTTP の FFI（GET だけ、メモリかファイルへ受ける）。自動更新と画像の原本の取得が使う

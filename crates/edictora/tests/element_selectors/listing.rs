@@ -710,4 +710,25 @@ mod parse_status {
     fn 日本語の文言セットでは英語のラベルを読まない() {
         assert_eq!(parse_status(&JA, Some("Status: Published")), None);
     }
+
+    // 値が空で改行が続くと、次の行を値として読む（現状の挙動を固定する）。
+    // 正規表現は値を 1 行に限る意図（[^\n]+）だが、コロンの後の \s* が改行をまたぐ。
+    #[test]
+    fn 現状は値が空だと次の行を値として読む() {
+        assert_eq!(
+            parse_status(&JA, Some("ステータス:\nパッケージ")),
+            Some("パッケージ".to_string())
+        );
+        assert_eq!(
+            parse_status(&EN, Some("Status:\nPackage")),
+            Some("Package".to_string())
+        );
+    }
+
+    #[test]
+    #[ignore = "値が空のとき次の行を値として読む（selectors/mod.rs の status_regex の \\s* が改行をまたぐ）。直したら外す"]
+    fn 値が空なら次の行は読まず見つからない扱いにする() {
+        assert_eq!(parse_status(&JA, Some("ステータス:\nパッケージ")), None);
+        assert_eq!(parse_status(&EN, Some("Status:\nPackage")), None);
+    }
 }

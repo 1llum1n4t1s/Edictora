@@ -15,7 +15,7 @@
 | `listing/` | 欄の定義、正本と現在値の完全一致の比較、行単位の差分表示、画像の正本の組み立て（`build_expected_images`）、カテゴリの対応表 |
 | `images/` | 掲載画像のモデル・正本の検証・画素ダイジェストの比較。`png.rs`（zlib の展開とフィルターの復元を自前で持つ）/ `fetch.rs`（原本の取得。trait `ImageFetcher` が境目）。[掲載画像](listing-images.md) |
 | `privacy/` | 「プライバシー」タブのモデル・正本の組み立て・比較（権限の一覧の照合を含む）。画面操作は持たない。[「プライバシー」タブ](privacy-tab.md) |
-| `dashboard/` | ダッシュボード操作。`urls.rs`（publisherId の取り出し）/ `text.rs`（画面の文言）/ `page_scripts.rs`（埋め込み JS の呼び出し）/ `selectors.rs`（要素の選択）/ `write_gate.rs`（書き込み可否）/ `item_page.rs`（1 操作ずつの実装）/ `browser.rs`（接続とログイン確認）。画面操作の境目の trait は 4 つ: `EditorPage`（共通: 開く・読み直す・状態・言語・下書き保存・診断）、`ListingPage: EditorPage`（テキスト欄と審査送信）、`ImagePage: EditorPage`（画像の読み・削除・アップロード）、`PrivacyPage: EditorPage`（「プライバシー」タブの読み書き）。**審査送信を持つのは `ListingPage` だけ** |
+| `dashboard/` | ダッシュボード操作。`urls.rs`（publisherId の取り出し）/ `text.rs`（画面の文言）/ `page_scripts.rs`（埋め込み JS の呼び出し）/ `selectors/`（要素の選択）/ `write_gate.rs`（書き込み可否）/ `item_page.rs`（1 操作ずつの実装）/ `browser.rs`（接続とログイン確認）。画面操作の境目の trait は 4 つ: `EditorPage`（共通: 開く・読み直す・状態・言語・下書き保存・診断）、`ListingPage: EditorPage`（テキスト欄と審査送信）、`ImagePage: EditorPage`（画像の読み・削除・アップロード）、`PrivacyPage: EditorPage`（「プライバシー」タブの読み書き）。**審査送信を持つのは `ListingPage` だけ** |
 | `net/` | `winhttp.rs`: WinHTTP の FFI（GET だけ、メモリかファイルへ受ける）。自動更新と画像の原本の取得が使う |
 | `update/` | 自動更新（`locate.rs`・`manifest.rs`・`feed.rs`・`version.rs`・`source.rs`・`download.rs`・`hash.rs`・`lock.rs`・`apply.rs`。trait `ApplyLauncher` が境目）。[配布と自動更新](distribution-update.md) |
 | `install/` | Velopack のフック（`hooks.rs`）、HKCU の Run・PATH（`registry.rs`）、Claude Code・Codex への MCP 自動登録・解除（`connect.rs`・`toolport.rs`） |

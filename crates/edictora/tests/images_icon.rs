@@ -2,7 +2,7 @@
 //!
 //! アイコンは全言語共通の 1 枚で、他の画像と違って透過（RGBA）の PNG を許す。
 //! そのため画素のダイジェストは RGB だけでなくアルファ込みで求める（`png::pixel_digest_rgba`）。
-//! Chrome は開かない（ダッシュボード側の選び方は element_selectors.rs、書き込みの手順は image_service.rs）。
+//! Chrome は開かない（ダッシュボード側の選び方は element_selectors/、書き込みの手順は image_service.rs）。
 //! 他のスロットと共通の検証（寸法・枚数・重複・ファイルの読み込み）は images_validation.rs。
 
 mod common;

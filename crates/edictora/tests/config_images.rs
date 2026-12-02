@@ -25,7 +25,7 @@ fn images_place() -> String {
 
 // ───────── ひな形（読むだけのテストが共有する） ─────────
 
-/// ひな形の作り方（変えたら `TEMPLATE_VERSION` を上げる）。
+/// ひな形の作り方（変えると、フォルダー名の鍵が自動で変わり、作り直される）。
 /// repo/webstore/images/{en,ja,zh_CN}/screenshot-01..03.png（640x400）と tile / marquee、
 /// 向きの違うフォルダー（empty・mixed）を置く
 fn build_template(dir: &Path) {
@@ -66,16 +66,33 @@ fn build_template(dir: &Path) {
     std::fs::write(mixed.join("screenshot-01.png"), "x").unwrap();
 }
 
+/// ひな形の作り方の鍵（ひな形を作るコードのソース全文の FNV-1a ハッシュ）。
+/// ひな形の中身は、このファイルの `build_template` と、PNG を作る `common::write_png` で決まる
+fn recipe_key() -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for source in [
+        include_str!("config_images.rs"),
+        include_str!("common/mod.rs"),
+    ] {
+        for byte in source.bytes() {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    hash
+}
+
 /// 読むだけのテストが共有する固定のフォルダー `name` を用意する。作るのは、まだ無いときの 1 回だけ。
 /// 別プロセス（nextest）のテストと競っても、先に完成した 1 つを全員が使う（完成したものを rename で置く）。
-/// 作り方を変えたら `name` の版（`-v2` など）を上げる
+/// フォルダー名には、ひな形を作るコード（このファイルと `common/mod.rs` のソース）から導いた鍵を付ける。
+/// 作り方を変えれば鍵が変わり、古いひな形を使い続けない（版の上げ忘れが起きない）
 fn shared_fixture(name: &str, build: impl FnOnce(&Path)) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("edictora-tests")
         .join("config-images-fixtures");
-    let ready = root.join(name);
+    let ready = root.join(format!("{name}-{:016x}", recipe_key()));
     if !ready.is_dir() {
         let building = root.join(format!("building-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
         let _ = std::fs::remove_dir_all(&building);
         build(&building);
         if std::fs::rename(&building, &ready).is_err() {
@@ -94,14 +111,14 @@ fn shared_fixture(name: &str, build: impl FnOnce(&Path)) -> PathBuf {
 /// ひな形（`repo` の下に画像一式）
 fn template() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
-    DIR.get_or_init(|| shared_fixture("template-v2", build_template))
+    DIR.get_or_init(|| shared_fixture("template", build_template))
 }
 
 /// ひな形の ja のスクリーンショットに規格外（1281x800）を 1 枚混ぜたもの
 fn template_with_bad_ja_screenshot() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
-        shared_fixture("bad-ja-v2", |dir| {
+        shared_fixture("bad-ja", |dir| {
             copy_dir(template(), dir);
             let ja = dir.join("repo").join("webstore").join("images").join("ja");
             write_png(&ja, "screenshot-02.png", 1281, 800, 2, 8, 9);
