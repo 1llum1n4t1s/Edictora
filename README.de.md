@@ -265,7 +265,7 @@ args = ["mcp"]
 }
 ```
 
-Wenn Sie ein MCP-Gateway verwenden (etwa Toolport), registrieren Sie denselben Befehl (stdio, Argument `mcp`) im Gateway.
+Wenn Sie ein MCP-Gateway verwenden (etwa Toolport), registrieren Sie denselben Befehl (stdio, Argument `mcp`) im Gateway. Werkzeuge, die Chrome öffnen, brauchen Minuten; erhöhen Sie daher das Zeitlimit pro Aufruf des Gateways (bei Toolport `requestTimeoutMs` am Server `edictora` in `registry.json` setzen, etwa `1800000`). Bei einem Limit von 30 Sekunden werden `edictora_diff` und `edictora_push` mittendrin abgebrochen.
 
 **Toolport und automatische Registrierung (Setup-Version)**
 - Die Prüfung läuft auf jedem Betriebssystem (Windows, macOS und Linux); Setup selbst wird derzeit nur für Windows verteilt.

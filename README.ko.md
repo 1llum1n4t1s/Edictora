@@ -265,7 +265,7 @@ args = ["mcp"]
 }
 ```
 
-MCP 게이트웨이(Toolport 등)를 사용한다면, 게이트웨이에도 같은 명령(stdio, 인수 `mcp`)을 등록하십시오.
+MCP 게이트웨이(Toolport 등)를 사용한다면, 게이트웨이에도 같은 명령(stdio, 인수 `mcp`)을 등록하십시오. Chrome을 여는 도구는 몇 분이 걸리므로, 게이트웨이의 호출당 제한 시간을 늘리십시오(Toolport라면 `registry.json`의 `edictora` 서버에 `requestTimeoutMs`를 설정합니다. 예: `1800000`). 제한이 30초이면 `edictora_diff`와 `edictora_push`가 도중에 끊깁니다.
 
 **Toolport와 자동 등록(Setup 버전)**
 - 판단은 어느 OS에서든 수행합니다(Windows, macOS, Linux). Setup 자체의 배포는 현재 Windows뿐입니다.

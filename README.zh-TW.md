@@ -265,7 +265,7 @@ args = ["mcp"]
 }
 ```
 
-若您使用 MCP 閘道（例如 Toolport），請在閘道上登錄相同的指令（stdio，引數為 `mcp`）。
+若您使用 MCP 閘道（例如 Toolport），請在閘道上登錄相同的指令（stdio，引數為 `mcp`）。會開啟 Chrome 的工具需要數分鐘，請延長閘道單次呼叫的逾時時間（Toolport 的話，在 `registry.json` 的 `edictora` 伺服器上設定 `requestTimeoutMs`，例如 `1800000`）。若上限為 30 秒，`edictora_diff` 和 `edictora_push` 會在中途被中斷。
 
 **Toolport 與自動登錄（Setup 版）**
 - 此判斷在任何作業系統上都會進行（Windows、macOS、Linux）；Setup 本身目前只提供 Windows 版。

@@ -265,7 +265,7 @@ args = ["mcp"]
 }
 ```
 
-Se você usa um gateway MCP (como o Toolport), registre o mesmo comando (stdio, argumento `mcp`) no gateway.
+Se você usa um gateway MCP (como o Toolport), registre o mesmo comando (stdio, argumento `mcp`) no gateway. As ferramentas que abrem o Chrome levam minutos, então aumente o tempo limite por chamada do gateway (no Toolport, defina `requestTimeoutMs` no servidor `edictora` em `registry.json`, por exemplo `1800000`); com um limite de 30 segundos, `edictora_diff` e `edictora_push` são interrompidos no meio.
 
 **Toolport e o registro automático (versão Setup)**
 - A verificação é feita em qualquer sistema operacional (Windows, macOS e Linux); o próprio Setup é distribuído atualmente apenas para Windows.

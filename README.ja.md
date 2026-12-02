@@ -259,7 +259,7 @@ args = ["mcp"]
 }
 ```
 
-MCP のゲートウェイ（Toolport など）を使っている場合は、ゲートウェイ側に同じコマンド（stdio、引数 `mcp`）を登録します。
+MCP のゲートウェイ（Toolport など）を使っている場合は、ゲートウェイ側に同じコマンド（stdio、引数 `mcp`）を登録します。Chrome を開くツールは数分かかるので、ゲートウェイの 1 回の呼び出しの待ち時間の上限を長くしてください（Toolport なら `registry.json` の `edictora` サーバーに `requestTimeoutMs` を設定します。例: `1800000`）。上限が 30 秒だと `edictora_diff` や `edictora_push` が途中で打ち切られます。
 
 **Toolport と自動登録（Setup 版）**
 - 判定はどの OS でも行います（Windows・macOS・Linux）。Setup の配布は、今は Windows だけです。

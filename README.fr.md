@@ -265,7 +265,7 @@ args = ["mcp"]
 }
 ```
 
-Si vous utilisez une passerelle MCP (comme Toolport), enregistrez la même commande (stdio, argument `mcp`) sur la passerelle.
+Si vous utilisez une passerelle MCP (comme Toolport), enregistrez la même commande (stdio, argument `mcp`) sur la passerelle. Les outils qui ouvrent Chrome prennent plusieurs minutes : augmentez le délai d'attente par appel de la passerelle (pour Toolport, définissez `requestTimeoutMs` sur le serveur `edictora` dans `registry.json`, par exemple `1800000`). Avec une limite de 30 secondes, `edictora_diff` et `edictora_push` sont interrompus en cours de route.
 
 **Toolport et enregistrement automatique (version Setup)**
 - La vérification s'effectue sur n'importe quel système (Windows, macOS et Linux) ; Setup lui-même n'est actuellement distribué que pour Windows.

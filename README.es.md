@@ -265,7 +265,7 @@ args = ["mcp"]
 }
 ```
 
-Si usa una pasarela MCP (como Toolport), registre en ella el mismo comando (stdio, argumento `mcp`).
+Si usa una pasarela MCP (como Toolport), registre en ella el mismo comando (stdio, argumento `mcp`). Las herramientas que abren Chrome tardan minutos, así que aumente el tiempo de espera por llamada de la pasarela (en Toolport, defina `requestTimeoutMs` en el servidor `edictora` de `registry.json`, por ejemplo `1800000`); con un límite de 30 segundos, `edictora_diff` y `edictora_push` se cortan a mitad.
 
 **Toolport y el registro automático (versión Setup)**
 - La comprobación se realiza en cualquier sistema operativo (Windows, macOS y Linux); Setup en sí se distribuye por ahora solo para Windows.

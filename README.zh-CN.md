@@ -265,7 +265,7 @@ args = ["mcp"]
 }
 ```
 
-如果您使用 MCP 网关（例如 Toolport），请在网关上注册相同的命令（stdio，参数为 `mcp`）。
+如果您使用 MCP 网关（例如 Toolport），请在网关上注册相同的命令（stdio，参数为 `mcp`）。会打开 Chrome 的工具需要数分钟，请延长网关单次调用的超时时间（Toolport 的话，在 `registry.json` 的 `edictora` 服务器上设置 `requestTimeoutMs`，例如 `1800000`）。若上限为 30 秒，`edictora_diff` 和 `edictora_push` 会被中途切断。
 
 **Toolport 与自动注册（Setup 版）**
 - 此判断在任何操作系统上都会进行（Windows、macOS、Linux）；Setup 本身目前只提供 Windows 版。

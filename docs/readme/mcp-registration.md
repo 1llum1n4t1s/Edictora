@@ -37,4 +37,4 @@ args = ["mcp"]
 }
 ```
 
-With an MCP gateway (such as Toolport), register the same command (stdio, argument `mcp`) on the gateway.
+With an MCP gateway (such as Toolport), register the same command (stdio, argument `mcp`) on the gateway. Tools that open Chrome take minutes, so raise the gateway's per-call timeout (for Toolport, set `requestTimeoutMs` on the `edictora` server in `registry.json`, for example `1800000`); a 30-second limit cuts off `edictora_diff` and `edictora_push`.
