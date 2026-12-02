@@ -47,6 +47,8 @@ struct FakeDashboard {
     uploads: usize,
     /// 保存したとき、アップロードした画像の中身を変えてしまう（保存後の照合失敗の再現）
     corrupt_on_save: bool,
+    /// 下書き保存を失敗させる（保存の失敗の再現）
+    fail_save: bool,
     /// 書き込みの前後で状態が変わらないことの確認用（テキスト）
     text: HashMap<String, String>,
     /// `read_images` の呼び出し回数（原本の取得 1 回分に相当）
@@ -70,6 +72,7 @@ impl FakeDashboard {
             fail_upload_at: None,
             uploads: 0,
             corrupt_on_save: false,
+            fail_save: false,
             text: HashMap::new(),
             reads: 0,
             locale_reads: 0,
@@ -155,6 +158,9 @@ impl EditorPage for FakeDashboard {
 
     fn save_draft(&mut self, _: &CancelToken) -> Result<()> {
         self.log.push("save".to_string());
+        if self.fail_save {
+            return Err(Error::Dashboard("下書きを保存できません".to_string()));
+        }
         if self.corrupt_on_save {
             for imgs in self.editing.values_mut() {
                 for img in imgs.iter_mut() {
@@ -871,7 +877,91 @@ fn ロケール名の大文字小文字を区別しない() {
         &CancelToken::new(),
     )
     .unwrap();
-    assert_eq!(rows.len(), 1);
+    // ロケールを取り違えて読めなかったのでなく、読んだ上で正本と違うと判定している
+    assert_eq!(
+        (
+            rows[0].status,
+            rows[0].differing_positions.clone(),
+            rows[0].error.clone()
+        ),
+        (ComparisonStatus::Different, vec![1], None)
+    );
+}
+
+/// 差分のあるマーキー（保存済みは OLD、正本は M1）の画面と正本
+fn marquee_case() -> (FakeDashboard, ExpectedItem) {
+    let mut page = FakeDashboard::new(&["ja"]);
+    page.set_saved(ImageSlot::Marquee, None, &["OLD"]);
+    let expected = item(vec![slot(
+        ImageSlot::Marquee,
+        None,
+        &[("marquee.png", "M1")],
+    )]);
+    register(&mut page, &expected);
+    (page, expected)
+}
+
+fn writes(page: &FakeDashboard) -> usize {
+    page.count("delete") + page.count("upload") + page.count("save")
+}
+
+#[test]
+fn push_images_下書き保存に失敗したら保存されないまま失敗を返す() {
+    let (mut page, expected) = marquee_case();
+    page.fail_save = true;
+
+    let err = push(&mut page, &expected).unwrap_err();
+
+    assert_eq!(err, Error::Dashboard("下書きを保存できません".to_string()));
+    assert_eq!(page.saved_digests(ImageSlot::Marquee, None), vec!["OLD"]);
+    // 失敗時のページのスナップショットを残し、読み直し・照合には進まない
+    assert!(
+        page.log
+            .iter()
+            .any(|l| l.starts_with("capture push-images-"))
+    );
+    assert_eq!(page.count("reload"), 0);
+}
+
+#[test]
+fn push_images_同じ正本をもう一度pushすると何も触らない() {
+    let (mut page, expected) = marquee_case();
+    let first = push(&mut page, &expected).unwrap();
+    let writes_after_first = writes(&page);
+
+    let second = push(&mut page, &expected).unwrap();
+
+    assert_eq!(
+        first.saved,
+        vec!["マーキー プロモーション タイル".to_string()]
+    );
+    assert_eq!(
+        (second.saved, second.unchanged, writes(&page)),
+        (
+            vec![],
+            vec!["マーキー プロモーション タイル".to_string()],
+            writes_after_first
+        )
+    );
+}
+
+#[test]
+fn push_images_中断されたら何も触らず中断を返す() {
+    let (mut page, expected) = marquee_case();
+    let cancel = CancelToken::new();
+    cancel.cancel();
+
+    let err = services::push_images(
+        &mut page,
+        &FakeFetcher { unfetchable: None },
+        &expected,
+        &no_progress,
+        &cancel,
+    )
+    .unwrap_err();
+
+    assert_eq!(err, Error::Cancelled);
+    assert_eq!(writes(&page), 0);
 }
 
 // ───────── ストア アイコン ─────────
