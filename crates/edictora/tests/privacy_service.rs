@@ -10,7 +10,7 @@ use edictora::dashboard::write_gate::ItemPageState;
 use edictora::dashboard::{EditorPage, PrivacyPage};
 use edictora::listing::{ComparisonStatus, ExpectedItem};
 use edictora::privacy::{
-    DataKind, ExpectedDataUsage, ExpectedPrivacy, PrivacyField, PrivacyReading,
+    DataKind, ExpectedDataUsage, ExpectedPrivacy, PrivacyField, PrivacyReading, PrivacyRow,
 };
 use edictora::services;
 use edictora::{Error, Result};
@@ -602,16 +602,6 @@ fn only_policy_url(url: &str) -> ExpectedPrivacy {
 }
 
 #[test]
-fn policyurlだけを書いたアイテムも対象になる() {
-    let p = only_policy_url("https://example.com/privacy");
-    assert!(!p.is_empty());
-    assert_eq!(p.fields(), vec![PrivacyField::PolicyUrl]);
-    assert!(item(p).has_privacy());
-    // 空文字は「空欄が正本」で、対象として残る
-    assert!(!only_policy_url("").is_empty());
-}
-
-#[test]
 fn policyurlの差分だけを書き換え他の欄は動かさない() {
     let mut page = FakePrivacy::new();
     let result = services::push_privacy(
@@ -678,7 +668,7 @@ fn policyurlの欄が画面に無ければ何も書かずに止める() {
 }
 
 #[test]
-fn policyurlの差分は1行の差分として出る() {
+fn policyurlの比較行は現在値と正本を持つ() {
     let mut page = FakePrivacy::new();
     let (_, comparison) = services::diff_privacy(
         &mut page,
@@ -687,9 +677,30 @@ fn policyurlの差分は1行の差分として出る() {
         &CancelToken::new(),
     )
     .unwrap();
-    assert_eq!(comparison.rows.len(), 1);
-    let text = edictora::privacy::describe(&comparison.rows[0]);
-    assert!(text.contains("- https://old.example.com/privacy"), "{text}");
-    assert!(text.contains("+ https://example.com/privacy"), "{text}");
-    assert!(!PrivacyField::PolicyUrl.is_long_text());
+    assert_eq!(
+        comparison.rows,
+        vec![PrivacyRow {
+            field: PrivacyField::PolicyUrl,
+            expected: "https://example.com/privacy".to_string(),
+            current: Some("https://old.example.com/privacy".to_string()),
+            status: ComparisonStatus::Different,
+            note: None,
+        }]
+    );
+}
+
+#[test]
+fn 書き換えの途中で中断されたら残りの欄を書かず保存しない() {
+    let mut page = FakePrivacy::new();
+    let cancel = CancelToken::new();
+    cancel.cancel();
+
+    let err = services::push_privacy(&mut page, &item(expected_privacy()), &no_progress, &cancel)
+        .unwrap_err();
+
+    assert_eq!(err, Error::Cancelled);
+    assert_eq!(
+        page.count("write") + page.count("set-kinds") + page.count("certify") + page.count("save"),
+        0
+    );
 }

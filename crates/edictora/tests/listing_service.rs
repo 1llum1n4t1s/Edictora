@@ -30,6 +30,8 @@ struct FakeListingPage {
     open_error: Option<String>,
     /// このロケールへ切り替えるときに返す Dashboard エラー（ロケール単位の失敗の再現用）
     switch_error: Option<(String, String)>,
+    /// このロケールへ切り替えるときに返す任意の種類のエラー（ダッシュボード系以外・ログイン切れの再現用）
+    switch_raw_error: Option<(String, Error)>,
     /// capture_diagnostics が返す保存先（None なら保存できなかった扱い）
     shot: Option<String>,
     /// カテゴリ（全言語共通）の保存済みの `data-value` と、編集中（未保存）の値
@@ -37,6 +39,8 @@ struct FakeListingPage {
     editing_category: String,
     /// カテゴリの読み出しが返す Dashboard エラー
     category_read_error: Option<String>,
+    /// カテゴリの読み出しが返す任意の種類のエラー
+    category_read_raw_error: Option<Error>,
     /// カテゴリの書き込み時に別の選択肢にしてしまう（照合失敗の再現用）
     corrupt_category: bool,
 }
@@ -96,6 +100,11 @@ impl EditorPage for FakeListingPage {
         {
             return Err(Error::Dashboard(m.clone()));
         }
+        if let Some((c, e)) = &self.switch_raw_error
+            && eq_ic(c, code)
+        {
+            return Err(e.clone());
+        }
         self.current_locale = Some(code.to_string());
         Ok(())
     }
@@ -150,6 +159,9 @@ impl ListingPage for FakeListingPage {
         self.log.push("read-category".to_string());
         if let Some(m) = &self.category_read_error {
             return Err(Error::Dashboard(m.clone()));
+        }
+        if let Some(e) = &self.category_read_raw_error {
+            return Err(e.clone());
         }
         Ok(self.editing_category.clone())
     }
@@ -239,10 +251,12 @@ fn page() -> FakeListingPage {
         },
         open_error: None,
         switch_error: None,
+        switch_raw_error: None,
         shot: None,
         saved_category: "CATEGORY_TOOLS".to_string(),
         editing_category: String::new(),
         category_read_error: None,
+        category_read_raw_error: None,
         corrupt_category: false,
     }
 }
@@ -512,6 +526,107 @@ fn pull_成功したときはスナップショットを保存しない() {
         "{:?}",
         page.log
     );
+}
+
+// ───────── pull の失敗の扱い（ロケール単位・カテゴリ・ダッシュボード系以外） ─────────
+
+#[test]
+fn pull_ダッシュボードに無いロケールはそのロケールだけのエラーで切り替えない() {
+    let mut page = page();
+    page.saved.retain(|(code, _)| code == "en");
+
+    let snapshot =
+        services::pull(&mut page, &expected(), &no_progress, &CancelToken::new()).unwrap();
+
+    assert_eq!(
+        snapshot.find("ja"),
+        Some(&LocaleSnapshot::failed(
+            "ja",
+            "ダッシュボードにロケール ja がありません（ある言語: en）"
+        ))
+    );
+    assert_eq!(count(&page, "switch ja"), 0);
+    assert_eq!(snapshot.find("en").and_then(|l| l.error.clone()), None);
+}
+
+#[test]
+fn pull_ログイン切れはそのロケールのエラーにしスナップショットは保存しない() {
+    let mut page = page();
+    page.switch_raw_error = Some(("ja".to_string(), Error::LoginRequired));
+    page.shot = Some(r"C:\diag\unused.txt".to_string());
+
+    let snapshot =
+        services::pull(&mut page, &expected(), &no_progress, &CancelToken::new()).unwrap();
+
+    assert_eq!(
+        snapshot.find("ja"),
+        Some(&LocaleSnapshot::failed(
+            "ja",
+            "ダッシュボードにログインしていません。先に login を実行し、開いた Chrome で Google にログインしてください。"
+        ))
+    );
+    assert_eq!(count(&page, "capture"), 0);
+}
+
+#[test]
+fn pull_ダッシュボード系以外のエラーは結果にせずそのまま返す() {
+    let mut page = page();
+    page.switch_raw_error = Some(("ja".to_string(), Error::Io("読めません".to_string())));
+
+    let result = services::pull(&mut page, &expected(), &no_progress, &CancelToken::new());
+
+    assert_eq!(result.unwrap_err(), Error::Io("読めません".to_string()));
+}
+
+#[test]
+fn pull_カテゴリの読み出し失敗はスナップショットを保存し保存先を含める() {
+    let mut page = page();
+    page.category_read_error = Some("選択肢が見つかりません".to_string());
+    page.shot = Some(r"C:\diag\pull-category.txt".to_string());
+
+    let snapshot = services::pull(
+        &mut page,
+        &expected_with_category(),
+        &no_progress,
+        &CancelToken::new(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        snapshot.category,
+        Some(Err(
+            r"選択肢が見つかりません（失敗時のページのスナップショット: C:\diag\pull-category.txt）"
+                .to_string()
+        ))
+    );
+    assert_eq!(count(&page, &format!("capture pull-{ITEM}-category")), 1);
+}
+
+#[test]
+fn pull_カテゴリの読み出しでダッシュボード系以外のエラーはそのまま返す() {
+    let mut page = page();
+    page.category_read_raw_error = Some(Error::Io("読めません".to_string()));
+
+    let result = services::pull(
+        &mut page,
+        &expected_with_category(),
+        &no_progress,
+        &CancelToken::new(),
+    );
+
+    assert_eq!(result.unwrap_err(), Error::Io("読めません".to_string()));
+}
+
+#[test]
+fn pull_中断されたらロケールへ切り替えない() {
+    let mut page = page();
+    let cancel = CancelToken::new();
+    cancel.cancel();
+
+    let result = services::pull(&mut page, &expected(), &no_progress, &cancel);
+
+    assert_eq!(result.unwrap_err(), Error::Cancelled);
+    assert_eq!(count(&page, "switch"), 0);
 }
 
 // ───────── カテゴリ（全言語共通の欄）─────────
