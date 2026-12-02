@@ -13,7 +13,10 @@
 //! - `<名前>.registered` … 登録の内容（`mcp add` の `--` より後ろ）。`mcp get` はあれば `Command: …` を出して 0、無ければ 1
 //! - `<名前>.calls` … 呼ばれた引数（1 行に 1 回）
 //! - 引数 `__warmup` … 何も記録せずに 0 で終わる（配置の直後の空打ち用）
-//! - `<名前>.mode` … 振る舞いの切り替え（`sleep` / `add-fails` / `remove-fails` / `remove-deletes-then-fails`）
+//! - `<名前>.mode` … 振る舞いの切り替え（`sleep` / `big-output` / `orphan-stdout` / `add-fails` /
+//!   `remove-fails` / `remove-deletes-then-fails`）
+//! - 生きている間だけ排他ロックを持つ目印（`parent-alive` / `grandchild-alive` / `holder-alive`）。止められたか
+//!   どうかは、ロックが解放されて消せるかで確かめる（固定の時間を待たない）
 // テスト名に CLI などの英大文字を含めるため
 #![allow(non_snake_case)]
 #![cfg(windows)]
@@ -27,10 +30,10 @@ use std::time::{Duration, Instant};
 
 use common::{Scratch, work_dir};
 use edictora::install::connect::{
-    Action, Budget, CliResolver, Client, EnsureReport, LOCK_FILE, Mode, Plan, RegisterOutcome,
-    STATE_FILE, SkipReason, State, UnregisterOutcome, ensure_registered, find_cli_in, forget_state,
-    load_state, mode_from_config_file, parse_mode, parse_state, plan, register_client,
-    registered_executable, save_state, unregister_all, unregister_client,
+    Action, Budget, CallResult, CliResolver, Client, EnsureReport, LOCK_FILE, Mode, Plan,
+    RegisterOutcome, STATE_FILE, SkipReason, State, UnregisterOutcome, ensure_registered,
+    find_cli_in, forget_state, load_state, mode_from_config_file, parse_mode, parse_state, plan,
+    register_client, registered_executable, run_cli, save_state, unregister_all, unregister_client,
 };
 use edictora::install::toolport::Detection;
 use edictora::update::lock::LockFile;
@@ -42,9 +45,8 @@ use edictora::update::lock::LockFile;
 /// スタブとして振る舞うフォルダーの目印
 const STUB_MARKER: &str = "stub.marker";
 
-/// `sleep` のスタブ（親と孫）が「まだ生きている」目印を書くまでの時間。
-/// 並列のテストの負荷で taskkill の起動が遅れても、止める前に書いてしまわない長さにする
-const MARKER_DELAY: Duration = Duration::from_secs(6);
+/// `sleep` のスタブ（親と孫）が眠る時間。テストは時間切れで木ごと止めるので、通常は最後まで眠らない
+const STUB_SLEEP: Duration = Duration::from_secs(30);
 
 /// CRT の初期化子として登録する（MSVC の `.CRT$XCU` は C++ の静的初期化と同じく main より前に呼ばれる）
 #[used]
@@ -81,10 +83,20 @@ fn run_stub(exe: &Path, dir: &Path, name: &str) -> i32 {
     if args.first().map(String::as_str) == Some("__warmup") {
         return 0;
     }
-    // 時間切れの検証用の孫プロセス: 親が木ごと止められなければ、しばらく後に目印を書く
+    // 時間切れの検証用の孫プロセス: 生きている間だけ排他ロックを持つ（木ごと止められると解放される）
     if args.first().map(String::as_str) == Some("__grandchild") {
-        std::thread::sleep(MARKER_DELAY);
-        let _ = std::fs::write(dir.join(format!("{name}.grandchild-alive")), b"alive");
+        let _alive = LockFile::try_acquire(&dir.join(format!("{name}.grandchild-alive")));
+        std::thread::sleep(STUB_SLEEP);
+        return 0;
+    }
+    // 標準出力を握り続ける孫: 生きている間だけ排他ロックを持ち、`<名前>.release` ができたら終わる
+    if args.first().map(String::as_str) == Some("__holder") {
+        let _alive = LockFile::try_acquire(&dir.join(format!("{name}.holder-alive")));
+        let release = dir.join(format!("{name}.release"));
+        let deadline = Instant::now() + STUB_SLEEP;
+        while !release.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         return 0;
     }
     let mut calls = std::fs::OpenOptions::new()
@@ -98,12 +110,25 @@ fn run_stub(exe: &Path, dir: &Path, name: &str) -> i32 {
     let mode = std::fs::read_to_string(dir.join(format!("{name}.mode"))).unwrap_or_default();
     let mode = mode.trim();
     let registered = dir.join(format!("{name}.registered"));
+    if mode == "big-output" {
+        // 上限（64KiB）を大きく超える出力。読まれなければ、パイプが詰まってここで止まる
+        let mut out = std::io::stdout().lock();
+        for _ in 0..25 {
+            let _ = out.write_all(&[b'x'; 8192]);
+        }
+        let _ = out.flush();
+        return 0;
+    }
+    if mode == "orphan-stdout" {
+        // 標準出力を受け継いだ孫を残して、自分は終わる
+        let _ = std::process::Command::new(exe).arg("__holder").spawn();
+        return 0;
+    }
     if mode == "sleep" {
-        // 孫を 1 つ起こしてから眠る（taskkill /T で孫まで止まることを確かめる）
+        // 排他ロックを持ち、孫を 1 つ起こしてから眠る（taskkill /T で孫まで止まることを確かめる）
+        let _alive = LockFile::try_acquire(&dir.join(format!("{name}.parent-alive")));
         let _ = std::process::Command::new(exe).arg("__grandchild").spawn();
-        std::thread::sleep(MARKER_DELAY);
-        let _ = std::fs::write(dir.join(format!("{name}.parent-alive")), b"alive");
-        std::thread::sleep(Duration::from_secs(30));
+        std::thread::sleep(STUB_SLEEP);
         return 0;
     }
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -238,6 +263,21 @@ impl Stub {
     }
 }
 
+/// スタブが持つ排他ロックのファイルが、止められた後に消せるようになるまで待つ（上限 5 秒）。
+/// プロセスが生きている間は共有違反で消せない
+fn wait_until_removable(path: &Path) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if std::fs::remove_file(path).is_ok() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn generous() -> Budget {
     Budget::new(Duration::from_secs(20), Duration::from_secs(60))
 }
@@ -348,6 +388,69 @@ fn CLIはPATHの中のexeだけを探す() {
 }
 
 // ---------------------------------------------------------------------------
+// CLI 1 回の実行（run_cli）
+// ---------------------------------------------------------------------------
+
+#[test]
+fn run_cliは終了コードと起動失敗を結果にする() {
+    let stub = Stub::new("run_cli_results");
+    let cli = stub.cli(Client::Codex);
+    let get = Client::Codex.get_args();
+    let timeout = Duration::from_secs(20);
+    // 非 0 で終わる（登録が無い）
+    assert_eq!(run_cli(&cli, &get, timeout), CallResult::Failed);
+    // 0 で終わる（標準出力を返す）
+    stub.set_registered(Client::Codex, "x mcp");
+    assert_eq!(
+        run_cli(&cli, &get, timeout),
+        CallResult::Success(
+            "edictora:\n  Scope: User config\n  Type: stdio\n  Command: x mcp\n  Args: \n"
+                .to_string()
+        )
+    );
+    // 起動できない（実行ファイルが無い）
+    let missing = stub.dir.join("missing").join("codex.exe");
+    assert!(matches!(
+        run_cli(&missing, &get, timeout),
+        CallResult::NotStarted(_)
+    ));
+}
+
+#[test]
+fn run_cliは上限を超える出力を読み捨て_子を詰まらせない() {
+    let stub = Stub::new("run_cli_big_output");
+    stub.set_mode(Client::Codex, "big-output");
+    let result = run_cli(
+        &stub.cli(Client::Codex),
+        &Client::Codex.get_args(),
+        Duration::from_secs(20),
+    );
+    // 64KiB までを返し、残りは捨てる（読み捨てなければ子がパイプに詰まって時間切れになる）
+    assert_eq!(result, CallResult::Success("x".repeat(64 * 1024)));
+}
+
+#[test]
+fn run_cliは子が終わっても孫が標準出力を握ったままなら時間切れにする() {
+    let stub = Stub::new("run_cli_orphan_stdout");
+    stub.set_mode(Client::Codex, "orphan-stdout");
+    let started = Instant::now();
+    let result = run_cli(
+        &stub.cli(Client::Codex),
+        &Client::Codex.get_args(),
+        Duration::from_millis(500),
+    );
+    let elapsed = started.elapsed();
+    assert_eq!(result, CallResult::TimedOut);
+    // 出力の EOF を無期限には待たない（孫は 30 秒まで生きる）
+    assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+    // 後片付け: 孫を終わらせる
+    let holder = stub.file(Client::Codex, "holder-alive");
+    assert!(holder.exists(), "孫が起動していません");
+    std::fs::write(stub.file(Client::Codex, "release"), b"").unwrap();
+    assert!(wait_until_removable(&holder), "孫が終わっていません");
+}
+
+// ---------------------------------------------------------------------------
 // 登録
 // ---------------------------------------------------------------------------
 
@@ -450,7 +553,7 @@ fn 時間切れは子プロセスの木ごと止めて未完了にする() {
     let stub = Stub::new("timeout");
     let exe = stub.executable();
     stub.set_mode(Client::Claude, "sleep");
-    let budget = Budget::new(Duration::from_millis(500), Duration::from_secs(30));
+    let budget = Budget::new(Duration::from_secs(1), Duration::from_secs(30));
     let started = Instant::now();
     let outcome = register_client(
         Client::Claude,
@@ -461,14 +564,16 @@ fn 時間切れは子プロセスの木ごと止めて未完了にする() {
     let elapsed = started.elapsed();
     assert_eq!(outcome, RegisterOutcome::TimedOut);
     assert!(!outcome.is_done());
-    // 上限（0.5 秒）＋ taskkill の分だけで戻る（スタブは 30 秒眠る）
+    // 上限（1 秒）＋ taskkill の分だけで戻る（スタブは 30 秒眠る）
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
     // get が時間切れなら remove / add はしない
     assert_eq!(stub.calls(Client::Claude), vec![get_line()]);
-    // 親も孫も止まっている（生きていれば起動の MARKER_DELAY 後に目印を書く）
-    std::thread::sleep((MARKER_DELAY + Duration::from_secs(1)).saturating_sub(started.elapsed()));
-    assert!(!stub.file(Client::Claude, "parent-alive").exists());
-    assert!(!stub.file(Client::Claude, "grandchild-alive").exists());
+    // 親も孫も起動していて（目印がある）、止まっている（排他ロックが解放され、消せる）
+    for suffix in ["parent-alive", "grandchild-alive"] {
+        let alive = stub.file(Client::Claude, suffix);
+        assert!(alive.exists(), "{suffix} が起動していません");
+        assert!(wait_until_removable(&alive), "{suffix} が止まっていません");
+    }
 }
 
 #[test]
@@ -567,6 +672,32 @@ fn planは状態のexeが違えば全部を対象にし同じなら未完了で�
             actions: vec![(Client::Codex, Action::Register)],
         })
     );
+}
+
+#[test]
+fn planは新規の判定ごとに省くか直接登録するかを決める() {
+    let exe = Path::new(r"C:\A\Edictora\current\edictora.exe");
+    let both = |action: Action| vec![(Client::Claude, action), (Client::Codex, action)];
+    for (detection, expected) in [
+        (served(), Action::Skip(SkipReason::Toolport)),
+        (
+            served_elsewhere(),
+            Action::Skip(SkipReason::ToolportForeign),
+        ),
+        (Detection::NotServed, Action::Register),
+        (Detection::NotConnected, Action::Register),
+        (Detection::Unknown("x".to_string()), Action::Register),
+    ] {
+        let actions = plan(
+            &State::default(),
+            exe,
+            Mode::Auto,
+            |_| true,
+            move |_| detection.clone(),
+        )
+        .map(|p| p.actions);
+        assert_eq!(actions, Some(both(expected)), "{expected:?}");
+    }
 }
 
 #[test]
@@ -919,25 +1050,20 @@ fn auto_で提供中なら新規インストールでもCLIを呼ばず省く() 
 
 #[test]
 fn 提供中でなければ従来どおり直接登録する() {
-    for (name, detection) in [
-        ("toolport_not_served", Detection::NotServed),
-        ("toolport_not_connected", Detection::NotConnected),
-        ("toolport_unknown", Detection::Unknown("x".to_string())),
-    ] {
-        let stub = Stub::new(name);
-        assert_eq!(
-            ensure_with(&stub, Mode::Auto, detection),
-            EnsureReport::Ran(vec![
-                (Client::Claude, RegisterOutcome::Registered),
-                (Client::Codex, RegisterOutcome::Registered),
-            ]),
-            "{name}"
-        );
-        assert_eq!(
-            load_state(&stub.state_dir()),
-            state_of(&stub.executable(), &[Client::Claude, Client::Codex])
-        );
-    }
+    // 判定ごとの分岐（NotServed・NotConnected・Unknown）は plan の純粋なテストが受け持つ。
+    // ここでは、直接登録まで通ることを 1 つの判定で確かめる
+    let stub = Stub::new("toolport_not_served");
+    assert_eq!(
+        ensure_with(&stub, Mode::Auto, Detection::NotServed),
+        EnsureReport::Ran(vec![
+            (Client::Claude, RegisterOutcome::Registered),
+            (Client::Codex, RegisterOutcome::Registered),
+        ])
+    );
+    assert_eq!(
+        load_state(&stub.state_dir()),
+        state_of(&stub.executable(), &[Client::Claude, Client::Codex])
+    );
 }
 
 #[test]
@@ -1217,30 +1343,68 @@ fn 時間切れのものは未完了のまま保存して次に再試行する()
     let exe = stub.executable();
     let dir = stub.state_dir();
     stub.set_mode(Client::Claude, "sleep");
-    let resolve = stub.resolver();
-    // 1 回の上限は、並列のテストの負荷でもスタブの通常の呼び出しが収まる長さにする
-    let budget = Budget::new(Duration::from_secs(3), Duration::from_secs(30));
+    // 時間切れになるのは眠る Claude だけにする（通常のスタブの呼び出しを上限に巻き込まず、上限を短くできる）
+    let only_claude = |client: Client| (client == Client::Claude).then(|| stub.cli(client));
+    let budget = Budget::new(Duration::from_millis(500), Duration::from_secs(30));
     assert_eq!(
-        ensure_direct(&dir, &exe, &resolve, &budget, "test"),
+        ensure_direct(&dir, &exe, &only_claude, &budget, "test"),
         EnsureReport::Ran(vec![
             (Client::Claude, RegisterOutcome::TimedOut),
-            (Client::Codex, RegisterOutcome::Registered),
+            (Client::Codex, RegisterOutcome::NoCli),
         ])
     );
-    assert_eq!(load_state(&dir), state_of(&exe, &[Client::Codex]));
+    assert_eq!(load_state(&dir), state_of(&exe, &[]));
     // 締め切りで手を付けなかったものも未完了のまま
     std::fs::remove_file(stub.file(Client::Claude, "mode")).unwrap();
+    let resolve = stub.resolver();
     let none = Budget::new(Duration::from_secs(3), Duration::ZERO);
     assert_eq!(
         ensure_direct(&dir, &exe, &resolve, &none, "test"),
-        EnsureReport::Ran(vec![(Client::Claude, RegisterOutcome::Deferred)])
+        EnsureReport::Ran(vec![
+            (Client::Claude, RegisterOutcome::Deferred),
+            (Client::Codex, RegisterOutcome::Deferred),
+        ])
+    );
+    assert_eq!(load_state(&dir), state_of(&exe, &[]));
+    // 次の機会に完了する
+    assert_eq!(
+        ensure_direct(&dir, &exe, &resolve, &generous(), "test"),
+        EnsureReport::Ran(vec![
+            (Client::Claude, RegisterOutcome::Registered),
+            (Client::Codex, RegisterOutcome::Registered),
+        ])
+    );
+}
+
+#[test]
+fn 失敗したものは未完了のまま残り_ほかのクライアントは登録を続ける() {
+    let stub = Stub::new("ensure_add_fails");
+    let exe = stub.executable();
+    let dir = stub.state_dir();
+    stub.set_mode(Client::Claude, "add-fails");
+    let resolve = stub.resolver();
+    let report = ensure_direct(&dir, &exe, &resolve, &generous(), "test");
+    let EnsureReport::Ran(results) = report else {
+        panic!("登録を試みていません: {report:?}");
+    };
+    assert_eq!(
+        results,
+        vec![
+            (
+                Client::Claude,
+                RegisterOutcome::Failed("mcp add が失敗しました".to_string())
+            ),
+            (Client::Codex, RegisterOutcome::Registered),
+        ]
     );
     assert_eq!(load_state(&dir), state_of(&exe, &[Client::Codex]));
-    // 次の機会に完了する
+    // 直れば次の機会に、未完了の Claude だけを登録する
+    std::fs::remove_file(stub.file(Client::Claude, "mode")).unwrap();
     assert_eq!(
         ensure_direct(&dir, &exe, &resolve, &generous(), "test"),
         EnsureReport::Ran(vec![(Client::Claude, RegisterOutcome::Registered)])
     );
+    assert_eq!(stub.calls(Client::Codex).len(), 3);
 }
 
 #[test]
@@ -1257,6 +1421,53 @@ fn ほかのプロセスが登録中なら何もしない() {
     assert!(stub.calls(Client::Claude).is_empty());
     assert!(stub.calls(Client::Codex).is_empty());
     assert_eq!(load_state(&dir), State::default());
+}
+
+#[test]
+fn ロックを取れない理由が別のプロセスでなくても何もしない() {
+    let stub = Stub::new("ensure_lock_error");
+    // 状態フォルダーの場所がファイルで、ロックのファイルを作れない
+    std::fs::write(stub.state_dir(), b"").unwrap();
+    let resolve = stub.resolver();
+    assert_eq!(
+        ensure_direct(
+            &stub.state_dir(),
+            &stub.executable(),
+            &resolve,
+            &generous(),
+            "test"
+        ),
+        EnsureReport::Busy
+    );
+    assert!(stub.calls(Client::Claude).is_empty());
+    assert!(stub.calls(Client::Codex).is_empty());
+}
+
+#[test]
+fn 状態を保存できなくても登録の結果は返す() {
+    let stub = Stub::new("ensure_save_fails");
+    let dir = stub.state_dir();
+    // 状態ファイルの場所がフォルダーで、置き換えられない
+    std::fs::create_dir_all(dir.join(STATE_FILE)).unwrap();
+    let resolve = stub.resolver();
+    assert_eq!(
+        ensure_direct(&dir, &stub.executable(), &resolve, &generous(), "test"),
+        EnsureReport::Ran(vec![
+            (Client::Claude, RegisterOutcome::Registered),
+            (Client::Codex, RegisterOutcome::Registered),
+        ])
+    );
+    assert_eq!(load_state(&dir), State::default());
+    // 一時ファイルも残らない
+    let mut leftovers: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    leftovers.sort();
+    assert_eq!(
+        leftovers,
+        vec![OsString::from(STATE_FILE), OsString::from(LOCK_FILE)]
+    );
 }
 
 // ---------------------------------------------------------------------------
