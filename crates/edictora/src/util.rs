@@ -221,6 +221,11 @@ pub fn expand_env(value: &str) -> String {
 
 /// Windows API を使えない場合の展開（定義済みの `%NAME%` だけを置き換える）
 fn expand_env_manual(value: &str) -> String {
+    expand_env_with(value, |name| std::env::var(name).ok())
+}
+
+/// `%NAME%` を `lookup` の値に置き換える（`lookup` が None を返す名前は、そのまま残す）
+fn expand_env_with(value: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
     let mut out = String::new();
     let mut rest = value;
     while let Some(start) = rest.find('%') {
@@ -229,10 +234,7 @@ fn expand_env_manual(value: &str) -> String {
         match after.find('%') {
             Some(end) => {
                 let name = &after[..end];
-                match (!name.is_empty())
-                    .then(|| std::env::var(name).ok())
-                    .flatten()
-                {
+                match (!name.is_empty()).then(|| lookup(name)).flatten() {
                     Some(v) => {
                         out.push_str(&v);
                         rest = &after[end + 1..];
@@ -532,28 +534,338 @@ pub(crate) mod win {
 mod tests {
     use super::*;
 
-    #[test]
-    fn json前処理は文字列内を変えない() {
-        let src = "{ // c\n \"a\": \"https://x/*y*/\", /* b */ \"c\": [1,2,], }";
-        let out = strip_json_comments_and_trailing_commas(src);
-        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["a"], "https://x/*y*/");
-        assert_eq!(v["c"].as_array().unwrap().len(), 2);
+    /// 位置を保つため、取り除いた文字は同じ数の空白になる
+    fn blanks(n: usize) -> String {
+        " ".repeat(n)
     }
 
-    #[test]
-    fn url解釈() {
-        let u = parse_absolute_url("https://Chrome.Google.com:443/webstore/devconsole/x?hl=ja")
-            .unwrap();
-        assert_eq!(u.scheme, "https");
-        assert_eq!(u.host, "chrome.google.com");
-        assert_eq!(u.path, "/webstore/devconsole/x");
-        assert!(parse_absolute_url("relative/path").is_none());
-        assert!(parse_absolute_url("").is_none());
-        assert_eq!(
-            parse_absolute_url("mailto:a@example.com").unwrap().scheme,
-            "mailto"
-        );
+    mod strip_json_comments_and_trailing_commas {
+        use super::*;
+
+        fn strip(json: &str) -> String {
+            strip_json_comments_and_trailing_commas(json)
+        }
+
+        #[test]
+        fn an_empty_text() {
+            assert_eq!(strip(""), "");
+        }
+
+        #[test]
+        fn json_without_comments() {
+            assert_eq!(strip(r#"{"a": [1, 2]}"#), r#"{"a": [1, 2]}"#);
+        }
+
+        #[test]
+        fn a_lone_slash() {
+            assert_eq!(strip("1 / 2"), "1 / 2");
+        }
+
+        #[test]
+        fn a_line_comment() {
+            assert_eq!(strip("1 // c\n2"), format!("1 {}\n2", blanks(4)));
+        }
+
+        #[test]
+        fn a_line_comment_with_crlf_keeps_the_carriage_return() {
+            assert_eq!(strip("1 // c\r\n2"), format!("1 {}\r\n2", blanks(4)));
+        }
+
+        #[test]
+        fn a_line_comment_at_the_end_of_the_text() {
+            assert_eq!(strip("1 // c"), format!("1 {}", blanks(4)));
+        }
+
+        #[test]
+        fn a_line_comment_with_japanese_text() {
+            assert_eq!(strip("1 // あい\n2"), format!("1 {}\n2", blanks(5)));
+        }
+
+        #[test]
+        fn a_block_comment() {
+            assert_eq!(strip("1/* x */2"), format!("1{}2", blanks(7)));
+        }
+
+        #[test]
+        fn a_block_comment_over_lines_keeps_the_line_breaks() {
+            assert_eq!(
+                strip("/*a\r\nb*/"),
+                format!("{}\r\n{}", blanks(3), blanks(3))
+            );
+        }
+
+        #[test]
+        fn a_block_comment_that_never_closes() {
+            assert_eq!(strip("1 /* never"), format!("1{}", blanks(9)));
+        }
+
+        #[test]
+        fn slashes_inside_a_string() {
+            assert_eq!(
+                strip(r#"{"a": "https://x/*y*/"}"#),
+                r#"{"a": "https://x/*y*/"}"#
+            );
+        }
+
+        #[test]
+        fn an_escaped_quote_does_not_end_the_string() {
+            assert_eq!(strip(r#"["a\"//b"]"#), r#"["a\"//b"]"#);
+        }
+
+        #[test]
+        fn a_trailing_comma_before_a_brace() {
+            assert_eq!(strip(r#"{"a": 1,}"#), format!(r#"{{"a": 1{}}}"#, blanks(1)));
+        }
+
+        #[test]
+        fn a_trailing_comma_before_a_bracket_after_a_line_break() {
+            assert_eq!(strip("[1,\n]"), format!("[1{}\n]", blanks(1)));
+        }
+
+        #[test]
+        fn a_trailing_comma_before_a_comment_and_a_bracket() {
+            assert_eq!(strip("[1, /*c*/ ]"), format!("[1{}]", blanks(8)));
+        }
+
+        #[test]
+        fn a_comma_between_values() {
+            assert_eq!(strip("[1, 2]"), "[1, 2]");
+        }
+
+        #[test]
+        fn a_comma_that_ends_the_text() {
+            assert_eq!(strip("1,"), "1,");
+        }
+
+        #[test]
+        fn a_comma_and_a_bracket_inside_a_string() {
+            assert_eq!(strip(r#"["a,]"]"#), r#"["a,]"]"#);
+        }
+    }
+
+    mod parse_absolute_url {
+        use super::*;
+
+        fn url(scheme: &str, host: &str, path: &str) -> Option<ParsedUrl> {
+            Some(ParsedUrl {
+                scheme: scheme.to_string(),
+                host: host.to_string(),
+                path: path.to_string(),
+            })
+        }
+
+        #[test]
+        fn a_plain_https_url_without_query_or_fragment() {
+            assert_eq!(
+                parse_absolute_url("https://example.com/a/b?q=1#f"),
+                url("https", "example.com", "/a/b")
+            );
+        }
+
+        #[test]
+        fn a_scheme_and_host_in_capitals_but_a_path_kept() {
+            assert_eq!(
+                parse_absolute_url("HTTPS://Chrome.Google.COM/Path"),
+                url("https", "chrome.google.com", "/Path")
+            );
+        }
+
+        #[test]
+        fn a_url_without_a_path() {
+            assert_eq!(
+                parse_absolute_url("https://example.com"),
+                url("https", "example.com", "/")
+            );
+        }
+
+        #[test]
+        fn a_url_with_a_query_and_no_path() {
+            assert_eq!(
+                parse_absolute_url("https://example.com?x=1"),
+                url("https", "example.com", "/")
+            );
+        }
+
+        #[test]
+        fn a_url_with_a_fragment_and_no_path() {
+            assert_eq!(
+                parse_absolute_url("https://example.com#top"),
+                url("https", "example.com", "/")
+            );
+        }
+
+        #[test]
+        fn a_url_with_a_port() {
+            assert_eq!(
+                parse_absolute_url("ws://127.0.0.1:9222/devtools/browser/abc"),
+                url("ws", "127.0.0.1", "/devtools/browser/abc")
+            );
+        }
+
+        #[test]
+        fn a_url_with_user_information() {
+            assert_eq!(
+                parse_absolute_url("https://user:pw@example.com/x"),
+                url("https", "example.com", "/x")
+            );
+        }
+
+        #[test]
+        fn a_port_that_is_not_digits() {
+            assert_eq!(parse_absolute_url("http://example.com:80a/"), None);
+        }
+
+        #[test]
+        fn an_ipv6_literal() {
+            assert_eq!(
+                parse_absolute_url("http://[::1]:9222/x"),
+                url("http", "[::1]", "/x")
+            );
+        }
+
+        #[test]
+        fn an_ipv6_literal_that_never_closes() {
+            assert_eq!(parse_absolute_url("http://[::1/x"), None);
+        }
+
+        #[test]
+        fn a_host_with_japanese_letters() {
+            assert_eq!(
+                parse_absolute_url("http://例え.jp/"),
+                url("http", "例え.jp", "/")
+            );
+        }
+
+        #[test]
+        fn an_empty_host() {
+            assert_eq!(parse_absolute_url("https:///x"), None);
+        }
+
+        #[test]
+        fn a_host_with_a_space() {
+            assert_eq!(parse_absolute_url("http://exa mple.com/"), None);
+        }
+
+        #[test]
+        fn a_host_with_a_forbidden_character() {
+            assert_eq!(parse_absolute_url("http://exa<mple.com/"), None);
+        }
+
+        #[test]
+        fn a_url_with_spaces_around_it() {
+            assert_eq!(
+                parse_absolute_url("  https://example.com/x \n"),
+                url("https", "example.com", "/x")
+            );
+        }
+
+        #[test]
+        fn a_scheme_with_plus_minus_and_dot() {
+            assert_eq!(parse_absolute_url("a+b.c-d://h/"), url("a+b.c-d", "h", "/"));
+        }
+
+        #[test]
+        fn a_url_without_an_authority() {
+            assert_eq!(
+                parse_absolute_url("mailto:a@example.com?subject=x"),
+                url("mailto", "", "a@example.com")
+            );
+        }
+
+        #[test]
+        fn a_url_that_ends_after_the_scheme() {
+            assert_eq!(parse_absolute_url("mailto:"), None);
+        }
+
+        #[test]
+        fn a_scheme_that_starts_with_a_digit() {
+            assert_eq!(parse_absolute_url("1http://x/"), None);
+        }
+
+        #[test]
+        fn a_scheme_with_a_space() {
+            assert_eq!(parse_absolute_url("ht tp://x/"), None);
+        }
+
+        #[test]
+        fn an_empty_scheme() {
+            assert_eq!(parse_absolute_url(":x"), None);
+        }
+
+        #[test]
+        fn a_relative_path() {
+            assert_eq!(parse_absolute_url("relative/path"), None);
+        }
+
+        #[test]
+        fn an_empty_text() {
+            assert_eq!(parse_absolute_url(""), None);
+        }
+    }
+
+    mod expand_env_with {
+        use super::*;
+
+        /// `A=1`・`B=2`・`JP=日本` だけが定義された環境
+        fn expand(value: &str) -> String {
+            expand_env_with(value, |name| match name {
+                "A" => Some("1".to_string()),
+                "B" => Some("2".to_string()),
+                "JP" => Some("日本".to_string()),
+                _ => None,
+            })
+        }
+
+        #[test]
+        fn a_defined_variable() {
+            assert_eq!(expand("%A%/x"), "1/x");
+        }
+
+        #[test]
+        fn two_variables_in_a_row() {
+            assert_eq!(expand("%A%%B%"), "12");
+        }
+
+        #[test]
+        fn a_variable_with_japanese_text_around_it() {
+            assert_eq!(expand("パス%JP%です"), "パス日本です");
+        }
+
+        #[test]
+        fn an_undefined_variable_is_kept() {
+            assert_eq!(expand("%NOPE%"), "%NOPE%");
+        }
+
+        #[test]
+        fn a_defined_variable_right_after_an_undefined_one() {
+            // 未定義の閉じの % から、次の変数として読み直す
+            assert_eq!(expand("%X%A%"), "%X1");
+        }
+
+        #[test]
+        fn a_percent_with_no_closing_percent() {
+            assert_eq!(expand("50%"), "50%");
+        }
+
+        #[test]
+        fn a_variable_that_never_closes() {
+            assert_eq!(expand("%A"), "%A");
+        }
+
+        #[test]
+        fn an_empty_name() {
+            assert_eq!(expand("100%%"), "100%%");
+        }
+
+        #[test]
+        fn text_without_a_percent() {
+            assert_eq!(expand("plain"), "plain");
+        }
+
+        #[test]
+        fn an_empty_text() {
+            assert_eq!(expand(""), "");
+        }
     }
 
     /// 書式の確認用の固定時刻（各欄が 1 桁のものと 2 桁のものを混ぜ、0 埋めを確かめる）
