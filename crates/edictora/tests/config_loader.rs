@@ -86,6 +86,35 @@ mod parse {
     use super::*;
 
     #[test]
+    fn google_accountは前後の空白を除いて持ち_書かなければnone() {
+        let ctx = Ctx::new("config-google-account");
+        let with = ctx
+            .parse(r#"{ "googleAccount": "  Taro@Example.com " }"#)
+            .unwrap();
+        assert_eq!(with.google_account.as_deref(), Some("Taro@Example.com"));
+        assert_eq!(ctx.parse("{}").unwrap().google_account, None);
+    }
+
+    #[test]
+    fn google_accountの形式が不正ならエラー() {
+        let ctx = Ctx::new("config-google-account-bad");
+        for bad in [
+            "",
+            "   ",
+            "taro",
+            "taro@example",
+            "a b@example.com",
+            "@example.com",
+        ] {
+            let json = format!(r#"{{ "googleAccount": "{bad}" }}"#);
+            assert!(
+                matches!(ctx.parse(&json), Err(edictora::Error::Config(_))),
+                "「{bad}」はエラーになるはず"
+            );
+        }
+    }
+
+    #[test]
     fn 全部の欄を書いた設定() {
         let ctx = Ctx::new("config-relative");
         let json = r#"
@@ -118,6 +147,7 @@ mod parse {
                 source_path: ctx.config_path(),
                 profile_directory: ctx.dir.join("profile"),
                 chrome_path: Some(PathBuf::from(r"chrome\chrome.exe")),
+                google_account: None,
                 items: vec![ItemConfig {
                     item_id: ITEM_A.to_string(),
                     display_name: "Replace Translator".to_string(),
@@ -215,7 +245,7 @@ mod parse {
         assert_eq!(
             config_err(ctx.parse(r#"{ "item": [] }"#)),
             format!(
-                "設定ファイルの形式が正しくありません: {}（unknown field `item`, expected one of `profileDir`, `chromePath`, `items`, `mcpRegistration` at line 1 column 8）",
+                "設定ファイルの形式が正しくありません: {}（unknown field `item`, expected one of `profileDir`, `chromePath`, `googleAccount`, `items`, `mcpRegistration` at line 1 column 8）",
                 ctx.config_path().display()
             )
         );
@@ -886,6 +916,7 @@ mod load {
                 source_path: missing,
                 profile_directory: ctx.paths.default_profile_directory(),
                 chrome_path: None,
+                google_account: None,
                 items: vec![],
             }
         );

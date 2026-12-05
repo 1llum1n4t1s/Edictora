@@ -71,6 +71,8 @@ Pour chaque élément, associez chaque locale à ses fichiers sources. **Les cha
 {
   // Optional. Defaults to %LOCALAPPDATA%\Edictora.Data\chrome-profile
   "profileDir": "%LOCALAPPDATA%\\Edictora.Data\\chrome-profile",
+  // Facultatif. E-mail du compte Google qui gère vos éléments CWS (ouvre le tableau de bord avec authuser ; s'arrête si le compte diffère)
+  "googleAccount": "you@example.com",
   "items": [
     {
       "itemId": "abcdefghijklmnopabcdefghijklmnop",   // 32-character CWS item ID
@@ -94,7 +96,7 @@ Pour chaque élément, associez chaque locale à ses fichiers sources. **Les cha
 
 - Si vous indiquez uniquement `description.file`, le fichier entier sert de description.
 - Lorsqu'une section est extraite, Edictora prend les lignes situées après le titre de début et avant le titre de fin. Il supprime les lignes vides au début et à la fin ainsi que les espaces en fin de ligne, et normalise les fins de ligne en `\n`. Si un titre est introuvable, il s'arrête avec une erreur.
-- Un champ d'URL sans clé est ignoré. `""` signifie que le champ doit être vide.
+- Un champ d'URL sans clé est ignoré. `""` signifie que le champ doit être vide. L'**URL de la page d'accueil (`homepageUrl`) est obligatoire pour l'envoi pour examen** : si elle est vide, le CWS refuse l'envoi. `submit` s'arrête avec une erreur dédiée, et `push` / `diff` avertissent lorsqu'elle est absente ou vide.
 - Les clés inconnues (comme les fautes de frappe) sont des erreurs. Les commentaires et les virgules finales sont autorisés.
 
 #### Catégorie (facultatif)

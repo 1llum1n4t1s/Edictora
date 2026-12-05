@@ -1,8 +1,9 @@
 //! 掲載情報の編集画面（説明・URL 欄・ボタン・ステータス・結果メッセージ）の要素の選び方
 
 use edictora::dashboard::selectors::{
-    ElementInfo, auto_publish_state, ensure_writable, has_message, item_page_state, parse_status,
-    pick_button, pick_description, pick_field_by_label, result_messages,
+    ElementInfo, auto_publish_state, blank_url_fields, ensure_writable, has_message,
+    item_page_state, parse_status, pick_button, pick_description, pick_field_by_label,
+    result_messages, submit_blocked_message,
 };
 use edictora::dashboard::text::{EN, JA};
 use edictora::dashboard::write_gate::ItemPageState;
@@ -322,6 +323,73 @@ mod result_messages {
         assert_eq!(
             result_messages(&EN, &["Need help? See the guide", " ", "Item saved."]),
             ["Need help? See the guide", "Item saved."]
+        );
+    }
+}
+
+mod blank_url_fields {
+    use super::*;
+
+    fn read(pairs: &[(ListingField, &str)]) -> Vec<(ListingField, String)> {
+        pairs.iter().map(|(f, v)| (*f, v.to_string())).collect()
+    }
+
+    #[test]
+    fn 空と空白だけの欄を並びのまま返す() {
+        let values = read(&[
+            (ListingField::OfficialUrl, ""),
+            (ListingField::HomepageUrl, "https://example.com"),
+            (ListingField::SupportUrl, "  "),
+        ]);
+        assert_eq!(
+            blank_url_fields(&values),
+            [ListingField::OfficialUrl, ListingField::SupportUrl]
+        );
+    }
+
+    #[test]
+    fn すべて埋まっていれば空() {
+        let values = read(&[(ListingField::HomepageUrl, "https://example.com")]);
+        assert!(blank_url_fields(&values).is_empty());
+    }
+
+    #[test]
+    fn 読めた欄が無ければ空() {
+        assert!(blank_url_fields(&[]).is_empty());
+    }
+}
+
+mod submit_blocked_message {
+    use super::*;
+
+    const BASE: &str = "「審査のため送信」ボタンが押せない状態です";
+
+    #[test]
+    fn 添えるものが無ければ基本の文のまま() {
+        assert_eq!(submit_blocked_message(BASE, &[], &[]), BASE);
+    }
+
+    #[test]
+    fn 空欄の欄名と画面のメッセージを添える() {
+        let shown = ["必須項目が未入力です".to_string(), "警告".to_string()];
+        assert_eq!(
+            submit_blocked_message(
+                BASE,
+                &[ListingField::OfficialUrl, ListingField::SupportUrl],
+                &shown
+            ),
+            format!(
+                "{BASE}。空欄の URL 欄: 公式 URL・サポート URL。表示: 必須項目が未入力です / 警告"
+            )
+        );
+    }
+
+    #[test]
+    fn 画面のメッセージだけでも添える() {
+        let shown = ["警告".to_string()];
+        assert_eq!(
+            submit_blocked_message(BASE, &[], &shown),
+            format!("{BASE}。表示: 警告")
         );
     }
 }

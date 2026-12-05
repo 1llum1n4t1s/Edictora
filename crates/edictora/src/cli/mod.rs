@@ -347,6 +347,7 @@ impl<'a> CliApp<'a> {
             profile_directory: config.profile_directory.clone(),
             chrome_path: config.chrome_path.clone(),
             show_browser,
+            google_account: config.google_account.clone(),
             diagnostics_directory: self.paths.diagnostics_directory(),
         }
     }
@@ -627,6 +628,7 @@ impl<'a> CliApp<'a> {
         let mut tally = DiffTally::default();
 
         for expected in targets {
+            self.warn_missing_homepage(expected);
             let mut header_done = false;
             if expected.has_text() {
                 let (snapshot, rows) = services::diff(&mut page, expected, &progress, cancel)?;
@@ -707,6 +709,7 @@ impl<'a> CliApp<'a> {
 
         // 1 件でも失敗したら残りは行わない（エラーがそのまま run へ上がる）
         for expected in targets {
+            self.warn_missing_homepage(expected);
             if expected.has_text() {
                 let result = services::push(&mut page, expected, &progress, cancel)?;
                 self.outln(&item_title(&result.item_name, &result.item_id));
@@ -776,6 +779,14 @@ impl<'a> CliApp<'a> {
         }
         self.outln(trs!("cli.done_nothing_was_submitted_for_review_run"));
         Ok(exit_codes::SUCCESS)
+    }
+
+    /// 設定のホームページ URL が未設定・空なら、審査送信には必須であることを標準エラーへ警告する。
+    /// エラーにはしない（空欄を正本にする設定は有効なまま。push / diff の結果と終了コードは変えない）
+    fn warn_missing_homepage(&self, expected: &ExpectedItem) {
+        if let Some(line) = homepage_warning(expected) {
+            self.errln(&line);
+        }
     }
 
     fn submit(
@@ -996,6 +1007,17 @@ impl DiffTally {
 }
 
 /// アイテムの見出し行（`== 名前 (ID)`）。出力の書式を 1 か所に固定する
+/// ホームページ URL が未設定・空のアイテムへの警告文（該当しなければ None）。判定は `ExpectedItem::lacks_homepage_url`
+pub fn homepage_warning(expected: &ExpectedItem) -> Option<String> {
+    expected.lacks_homepage_url().then(|| {
+        let name = format!("{} ({})", expected.display_name, expected.item_id);
+        tr!(
+            "cli.homepage_url_is_required_to_submit_for_review",
+            name = name
+        )
+    })
+}
+
 fn item_title(name: &str, id: &str) -> String {
     format!("== {name} ({id})")
 }
@@ -1074,6 +1096,54 @@ mod tests {
             locales,
             category: None,
             error: None,
+        }
+    }
+
+    mod homepage_warning {
+        use super::*;
+
+        fn item(homepages: &[Option<&str>]) -> ExpectedItem {
+            let locales = homepages
+                .iter()
+                .enumerate()
+                .map(|(i, h)| {
+                    let pairs: Vec<(ListingField, &str)> = h
+                        .map(|v| (ListingField::HomepageUrl, v))
+                        .into_iter()
+                        .chain([(ListingField::OfficialUrl, "https://example.com")])
+                        .collect();
+                    ExpectedLocale::new(&format!("l{i}"), values(&pairs))
+                })
+                .collect();
+            expected_with(locales)
+        }
+
+        #[test]
+        fn 未設定なら警告する() {
+            let line = homepage_warning(&item(&[None])).unwrap();
+            assert!(line.contains("homepageUrl"));
+            assert!(line.contains("abcdefghijklmnopabcdefghijklmnop"));
+        }
+
+        #[test]
+        fn 空文字や空白だけでも警告する() {
+            assert!(homepage_warning(&item(&[Some("")])).is_some());
+            assert!(homepage_warning(&item(&[Some("  ")])).is_some());
+        }
+
+        #[test]
+        fn 値があれば警告しない() {
+            assert!(homepage_warning(&item(&[Some("https://example.com")])).is_none());
+        }
+
+        #[test]
+        fn どれかのロケールに値があれば警告しない() {
+            assert!(homepage_warning(&item(&[None, Some("https://example.com")])).is_none());
+        }
+
+        #[test]
+        fn テキストのロケールが無ければ判断できないので警告しない() {
+            assert!(homepage_warning(&item(&[])).is_none());
         }
     }
 

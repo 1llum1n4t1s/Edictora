@@ -71,6 +71,8 @@ Para cada elemento, asocie cada configuración regional (locale) a sus archivos 
 {
   // Optional. Defaults to %LOCALAPPDATA%\Edictora.Data\chrome-profile
   "profileDir": "%LOCALAPPDATA%\\Edictora.Data\\chrome-profile",
+  // Opcional. Correo de la cuenta de Google que gestiona sus elementos de CWS (abre el panel con authuser; se detiene si es otra cuenta)
+  "googleAccount": "you@example.com",
   "items": [
     {
       "itemId": "abcdefghijklmnopabcdefghijklmnop",   // 32-character CWS item ID
@@ -94,7 +96,7 @@ Para cada elemento, asocie cada configuración regional (locale) a sus archivos 
 
 - Si indica solo `description.file`, se usa el archivo completo como descripción.
 - Cuando se extrae una sección, Edictora toma las líneas posteriores al encabezado inicial y anteriores al encabezado final. Elimina las líneas en blanco iniciales y finales y los espacios en blanco finales, y normaliza los saltos de línea a `\n`. Si no se encuentra un encabezado, se detiene con un error.
-- Un campo de URL sin clave se ignora. `""` significa que el campo debe estar vacío.
+- Un campo de URL sin clave se ignora. `""` significa que el campo debe estar vacío. La **URL de la página principal (`homepageUrl`) es obligatoria para enviar a revisión**: si está vacía, el CWS no permite el envío. `submit` se detiene con un error específico y `push` / `diff` avisan cuando falta o está vacía.
 - Las claves desconocidas (por ejemplo, erratas) son errores. Se permiten comentarios y comas finales.
 
 #### Categoría (opcional)

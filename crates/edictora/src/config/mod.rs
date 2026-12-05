@@ -23,6 +23,7 @@ use serde::Deserialize;
 use serde::de::{MapAccess, Visitor};
 
 use crate::app_paths::AppPaths;
+use crate::dashboard::urls;
 use crate::error::{Error, Result};
 use crate::listing::ListingField;
 use crate::redirect;
@@ -45,6 +46,9 @@ pub struct EdictoraConfig {
     pub profile_directory: PathBuf,
     /// chrome.exe の指定（None なら自動検出）
     pub chrome_path: Option<PathBuf>,
+    /// CWS で使う Google アカウントのメールアドレス（任意。trim 済み・形式検証済み）。
+    /// 指定すると入口の URL に `authuser` を付け、画面のアカウントと照合する
+    pub google_account: Option<String>,
     /// 対象アイテム
     pub items: Vec<ItemConfig>,
 }
@@ -124,6 +128,8 @@ struct ConfigFileDto {
     profile_dir: Option<String>,
     /// chrome.exe の場所（任意。省略時は自動検出）
     chrome_path: Option<String>,
+    /// CWS で使う Google アカウントのメールアドレス（任意。複数アカウントでログインしているプロファイル向け）
+    google_account: Option<String>,
     /// 対象アイテムの一覧
     items: Option<Vec<ItemConfigDto>>,
     /// インストーラーの MCP 直接登録の方針（任意。`auto` / `direct` / `off`、既定 `auto`）。
@@ -254,6 +260,7 @@ pub fn load(
         return Ok(EdictoraConfig {
             profile_directory: resolve_profile(profile_override, None, &dir, paths),
             chrome_path: expand(chrome_override).map(PathBuf::from),
+            google_account: None,
             source_path: path,
             items: Vec::new(),
         });
@@ -304,6 +311,20 @@ pub fn parse(
         .or_else(|| expand(dto.chrome_path.as_deref()))
         .map(PathBuf::from);
 
+    // 形式の誤りは Chrome を開く前に止める（空・空白だけも誤り。省略したいときはキーを書かない）
+    let google_account = match dto.google_account.as_deref() {
+        None => None,
+        Some(value) => {
+            let email = value.trim();
+            if !urls::is_valid_account_email(email) {
+                return Err(Error::Config(tr!(
+                    "config.googleaccount_must_be_an_email_address"
+                )));
+            }
+            Some(email.to_string())
+        }
+    };
+
     let mut items = Vec::new();
     let mut seen = HashSet::new();
     for (i, item_dto) in dto.items.unwrap_or_default().into_iter().enumerate() {
@@ -323,6 +344,7 @@ pub fn parse(
         source_path: full,
         profile_directory: profile,
         chrome_path: chrome,
+        google_account,
         items,
     })
 }

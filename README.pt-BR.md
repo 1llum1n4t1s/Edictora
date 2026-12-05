@@ -71,6 +71,8 @@ Para cada item, associe cada idioma aos seus arquivos de origem. **Os campos que
 {
   // Optional. Defaults to %LOCALAPPDATA%\Edictora.Data\chrome-profile
   "profileDir": "%LOCALAPPDATA%\\Edictora.Data\\chrome-profile",
+  // Opcional. E-mail da conta do Google que gerencia seus itens do CWS (abre o painel com authuser; para se for outra conta)
+  "googleAccount": "you@example.com",
   "items": [
     {
       "itemId": "abcdefghijklmnopabcdefghijklmnop",   // 32-character CWS item ID
@@ -94,7 +96,7 @@ Para cada item, associe cada idioma aos seus arquivos de origem. **Os campos que
 
 - Se você informar apenas `description.file`, o arquivo inteiro será usado como descrição.
 - Quando uma seção é extraída, o Edictora pega as linhas depois do título inicial e antes do título final. Ele remove as linhas em branco do começo e do fim e os espaços em branco no final das linhas, e normaliza as quebras de linha para `\n`. Se um título não for encontrado, ele para com um erro.
-- Um campo de URL sem chave é ignorado. `""` significa que o campo deve ficar vazio.
+- Um campo de URL sem chave é ignorado. `""` significa que o campo deve ficar vazio. O **URL da página inicial (`homepageUrl`) é obrigatório para enviar para revisão**: se estiver vazio, a CWS não permite o envio. `submit` para com um erro específico, e `push` / `diff` avisam quando ele não está definido ou está vazio.
 - Chaves desconhecidas (como erros de digitação) são erros. Comentários e vírgulas finais são permitidos.
 
 #### Categoria (opcional)

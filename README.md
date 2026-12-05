@@ -57,6 +57,8 @@ Exit codes: 0 success, 1 error, 2 invalid arguments/config (Chrome not opened), 
 }
 ```
 
+- `googleAccount` (optional, top level): email of the Google account that owns your CWS items. Use it when the profile is signed in to several accounts; the dashboard opens with `authuser`, and every command stops before writing if the signed-in account differs. A malformed value is exit code 2.
+- URL fields: omit the key to leave it alone; `""` means "empty is the source of truth". The **homepage URL (`homepageUrl`) is required to submit for review**: while it is empty the CWS does not allow submission, so `submit` stops with a dedicated error and `push` / `diff` warn when it is missing or empty.
 - Sections are the lines between the headings (Rust `regex`, no lookaround); `""` means empty.
 - Images: PNG, checked before Chrome. Compared by decoded pixels; deleting an image takes effect immediately, so rerun a stopped push.
 - `privacy` (single purpose, permission justifications, data usage, policy URL): texts ≤1,000 chars; a permission-set mismatch stops `push`. `remoteCode` is unsupported. Category, images and privacy require the Japanese dashboard.

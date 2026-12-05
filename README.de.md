@@ -71,6 +71,8 @@ Ordnen Sie für jedes Element jeder Locale ihre Quelldateien zu. **Felder, die S
 {
   // Optional. Defaults to %LOCALAPPDATA%\Edictora.Data\chrome-profile
   "profileDir": "%LOCALAPPDATA%\\Edictora.Data\\chrome-profile",
+  // Optional. E-Mail des Google-Kontos, das Ihre CWS-Einträge verwaltet (öffnet das Dashboard mit authuser; stoppt bei einem anderen Konto)
+  "googleAccount": "you@example.com",
   "items": [
     {
       "itemId": "abcdefghijklmnopabcdefghijklmnop",   // 32-character CWS item ID
@@ -94,7 +96,7 @@ Ordnen Sie für jedes Element jeder Locale ihre Quelldateien zu. **Felder, die S
 
 - Geben Sie nur `description.file` an, wird die gesamte Datei als Beschreibung verwendet.
 - Beim Extrahieren eines Abschnitts übernimmt Edictora die Zeilen nach der Startüberschrift und vor der Endüberschrift. Es entfernt führende und abschließende Leerzeilen sowie abschließende Leerzeichen und vereinheitlicht die Zeilenenden auf `\n`. Wird eine Überschrift nicht gefunden, bricht es mit einem Fehler ab.
-- Ein URL-Feld ohne Schlüssel wird ignoriert. `""` bedeutet, dass das Feld leer sein soll.
+- Ein URL-Feld ohne Schlüssel wird ignoriert. `""` bedeutet, dass das Feld leer sein soll. Die **Homepage-URL (`homepageUrl`) ist für das Einreichen zur Prüfung erforderlich**: Ist sie leer, lässt der CWS das Einreichen nicht zu. `submit` bricht dann mit einer eigenen Fehlermeldung ab, und `push` / `diff` warnen, wenn sie fehlt oder leer ist.
 - Unbekannte Schlüssel (zum Beispiel Tippfehler) sind Fehler. Kommentare und abschließende Kommas sind erlaubt.
 
 #### Kategorie (optional)

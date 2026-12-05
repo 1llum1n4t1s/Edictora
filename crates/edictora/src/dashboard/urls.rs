@@ -3,6 +3,10 @@
 //! publisherId はログイン後の URL（/webstore/devconsole/<publisherId>）から実行時に取得する。
 //! コード・設定・ログには書かない（ログは `logging::redact` で伏せる）。
 
+use std::sync::LazyLock;
+
+use regex::Regex;
+
 use crate::util::{escape_data_string, parse_absolute_url};
 
 /// ダッシュボードのホスト
@@ -10,6 +14,66 @@ pub const HOST: &str = "chrome.google.com";
 
 /// ダッシュボードの入口（ログイン済みなら publisherId 付きの URL へ移る）
 pub const ROOT: &str = "https://chrome.google.com/webstore/devconsole/";
+
+/// 設定の `googleAccount`（CWS で使う Google アカウントのメールアドレス）の形式か。
+/// 前後の空白は許さない（呼び出し側で trim 済みの値を渡す）。到達可否までは確かめない
+pub fn is_valid_account_email(value: &str) -> bool {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^[A-Za-z0-9._%+'\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+$")
+            .expect("固定の正規表現")
+    });
+    RE.is_match(value)
+}
+
+/// URL に `authuser=<メール>`（URL エンコード）を付ける。アカウントが None なら元の URL のまま。
+/// 既にクエリがあれば `&` で足す。フラグメントは考慮しない（ダッシュボードの URL には付かない）
+pub fn with_authuser(url: &str, account: Option<&str>) -> String {
+    match account {
+        None => url.to_string(),
+        Some(email) => {
+            let separator = if url.contains('?') { '&' } else { '?' };
+            format!("{url}{separator}authuser={}", escape_data_string(email))
+        }
+    }
+}
+
+/// ダッシュボードの入口の URL。アカウントを指定すると、複数の Google アカウントにログイン中でも、
+/// 既定のアカウントではなく指定のアカウントで開く
+pub fn root_url(account: Option<&str>) -> String {
+    with_authuser(ROOT, account)
+}
+
+/// 画面上のアカウントと設定のアカウントの照合結果
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountCheck {
+    /// 一致（大文字小文字は区別しない）
+    Match,
+    /// 別のアカウントで開いている
+    Mismatch,
+    /// アカウント ボタンの名前が見つからない・読めない
+    NotFound,
+}
+
+/// アカウント ボタンの名前「Google アカウント: <氏名> (<メール>)」/「Google Account: <氏名> (<メール>)」から
+/// メールアドレスを取り出す（`logging::redact_account` が伏せるのと同じ形）。テキストのスナップショット全体を渡せる
+pub fn extract_account_email(text: &str) -> Option<String> {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)Google (?:アカウント|Account)\s*[:：]\s*[^()（）\n]*?[(（]\s*([^\s()（）,]+@[^\s()（）,]+?)\s*[)）]",
+        )
+        .expect("固定の正規表現")
+    });
+    RE.captures(text).map(|c| c[1].to_string())
+}
+
+/// 画面のテキスト（スナップショット）のアカウントが、設定のアカウントと同じか照合する
+pub fn check_account(expected: &str, snapshot: &str) -> AccountCheck {
+    match extract_account_email(snapshot) {
+        None => AccountCheck::NotFound,
+        Some(actual) if actual.eq_ignore_ascii_case(expected.trim()) => AccountCheck::Match,
+        Some(_) => AccountCheck::Mismatch,
+    }
+}
 
 /// URL から publisherId を取り出す。ダッシュボードの URL でなければ None
 pub fn try_parse_publisher_id(url: Option<&str>) -> Option<String> {

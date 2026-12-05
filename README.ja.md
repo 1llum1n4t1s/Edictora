@@ -67,6 +67,8 @@ Edictora は、専用プロファイルの Chrome を Chrome DevTools Protocol�
 {
   // 任意。省略時は %LOCALAPPDATA%\Edictora.Data\chrome-profile
   "profileDir": "%LOCALAPPDATA%\\Edictora.Data\\chrome-profile",
+  // 任意。CWS のアイテムを管理する Google アカウントのメールアドレス（authuser を付けて開き、別のアカウントなら止める）
+  "googleAccount": "you@example.com",
   "items": [
     {
       "itemId": "abcdefghijklmnopabcdefghijklmnop",   // 32 文字の CWS アイテム ID
@@ -97,7 +99,7 @@ Edictora は、専用プロファイルの Chrome を Chrome DevTools Protocol�
 
 - `description.file` だけを書くと、ファイル全体を説明文にします。
 - 区間を切り出すときは、見出し行の次から終端見出しの手前までを取り、前後の空行と末尾の空白を除き、改行を `\n` に揃えます。見出しが見つからなければエラーで止まります。
-- URL 欄は、キーを書かなければ対象外です。`""` を書くと「空欄が正本」として扱います。
+- URL 欄は、キーを書かなければ対象外です。`""` を書くと「空欄が正本」として扱います。ただし **ホームページ URL（`homepageUrl`）は審査送信に必須**です。空だと CWS は審査に送信させないため、`submit` は専用のエラーで止まり、`push` / `diff` は未設定・空のとき警告します。
 - 未知のキー（綴り間違いなど）はエラーにします。コメントと末尾カンマは使えます。
 
 #### カテゴリ（任意）

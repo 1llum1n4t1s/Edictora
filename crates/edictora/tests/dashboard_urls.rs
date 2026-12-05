@@ -4,7 +4,9 @@ mod common;
 
 use common::ITEM_A as ITEM;
 use edictora::dashboard::urls::{
-    ROOT, edit_url, is_edit_page_of, is_privacy_page_of, privacy_url, try_parse_publisher_id,
+    AccountCheck, ROOT, check_account, edit_url, extract_account_email, is_edit_page_of,
+    is_privacy_page_of, is_valid_account_email, privacy_url, root_url, try_parse_publisher_id,
+    with_authuser,
 };
 use edictora::logging::{redact, redact_account, redact_diagnostics};
 
@@ -295,6 +297,95 @@ mod privacy_url {
     fn プライバシー_タブは編集画面のurlではない() {
         // open_item の確認に取り違えない
         assert!(!is_edit_page_of(Some(&privacy_url(PUBLISHER, ITEM)), ITEM));
+    }
+}
+
+mod account {
+    use super::*;
+
+    #[test]
+    fn root_url_アカウントなしは入口のまま_ありはauthuserをエンコードして付ける() {
+        assert_eq!(root_url(None), ROOT);
+        assert_eq!(
+            root_url(Some("hanako+cws@mail.example.co.jp")),
+            format!("{ROOT}?authuser=hanako%2Bcws%40mail.example.co.jp")
+        );
+    }
+
+    #[test]
+    fn with_authuser_既にクエリがあれば_で足す() {
+        assert_eq!(
+            with_authuser("https://example.com/a?x=1", Some("a@b.co")),
+            "https://example.com/a?x=1&authuser=a%40b.co"
+        );
+        assert_eq!(
+            with_authuser("https://example.com/a", None),
+            "https://example.com/a"
+        );
+    }
+
+    #[test]
+    fn authuser付きでもpublisher_idと編集画面の判定は壊れない() {
+        let url = with_authuser(&edit_url(PUBLISHER, ITEM), Some("a@b.co"));
+        assert_eq!(
+            try_parse_publisher_id(Some(&url)).as_deref(),
+            Some(PUBLISHER)
+        );
+        assert!(is_edit_page_of(Some(&url), ITEM));
+        let privacy = with_authuser(&privacy_url(PUBLISHER, ITEM), Some("a@b.co"));
+        assert!(is_privacy_page_of(Some(&privacy), ITEM));
+        // 入口の前方一致（ブラウザのタブ探し）も、クエリ付きで外れない
+        assert!(root_url(Some("a@b.co")).starts_with(ROOT));
+    }
+
+    #[test]
+    fn メールの形式() {
+        assert!(is_valid_account_email("hanako+cws@mail.example.co.jp"));
+        assert!(is_valid_account_email("o'neil@example.com"));
+        for bad in [
+            "",
+            "a@b",
+            "a b@example.com",
+            "@example.com",
+            "a@@example.com",
+            " a@b.co",
+        ] {
+            assert!(!is_valid_account_email(bad), "「{bad}」は不正のはず");
+        }
+    }
+
+    #[test]
+    fn extract_account_email_日本語と英語のボタンの名前から取り出す() {
+        let ja = r#"button "Google アカウント: Taro Example (taro.example@example.com), Google メンバーシップ" {expanded=false}"#;
+        let en = r#"button "Google Account: 山田 花子 (hanako+cws@mail.example.co.jp)" @1,2,3,4"#;
+        assert_eq!(
+            extract_account_email(ja).as_deref(),
+            Some("taro.example@example.com")
+        );
+        assert_eq!(
+            extract_account_email(en).as_deref(),
+            Some("hanako+cws@mail.example.co.jp")
+        );
+        // 本文中のサポート用アドレスなどは対象外（ボタンの名前の形だけ）
+        assert_eq!(
+            extract_account_email(r#"text "連絡先: support@example.com""#),
+            None
+        );
+        assert_eq!(extract_account_email(""), None);
+    }
+
+    #[test]
+    fn check_account_大小無視で一致_別なら不一致_無ければnot_found() {
+        let en = r#"button "Google Account: Taro (Taro@Example.com)""#;
+        assert_eq!(check_account("taro@example.com", en), AccountCheck::Match);
+        assert_eq!(
+            check_account("other@example.com", en),
+            AccountCheck::Mismatch
+        );
+        assert_eq!(
+            check_account("taro@example.com", "button \"設定\""),
+            AccountCheck::NotFound
+        );
     }
 }
 

@@ -71,6 +71,8 @@ Edictora 的消息、差异输出和帮助文本提供九种语言：日语、�
 {
   // Optional. Defaults to %LOCALAPPDATA%\Edictora.Data\chrome-profile
   "profileDir": "%LOCALAPPDATA%\\Edictora.Data\\chrome-profile",
+  // 可选。管理 CWS 项目的 Google 账号邮箱（用 authuser 打开控制台；账号不同则停止）
+  "googleAccount": "you@example.com",
   "items": [
     {
       "itemId": "abcdefghijklmnopabcdefghijklmnop",   // 32-character CWS item ID
@@ -94,7 +96,7 @@ Edictora 的消息、差异输出和帮助文本提供九种语言：日语、�
 
 - 如果只给出 `description.file`，则整个文件都会用作说明。
 - 提取区段时，Edictora 取起始标题之后、结束标题之前的行。它会去除首尾的空行和行尾空白，并将换行符统一为 `\n`。如果找不到标题，则报错停止。
-- 没有键的 URL 字段会被忽略。`""` 表示该字段应为空。
+- 没有键的 URL 字段会被忽略。`""` 表示该字段应为空。但**主页 URL（`homepageUrl`）是提交审核的必填项**：为空时 CWS 不允许提交，`submit` 会以专用错误停止，`push` / `diff` 在其未设置或为空时给出警告。
 - 未知的键（例如拼写错误）会报错。允许使用注释和尾随逗号。
 
 #### 类别（可选）

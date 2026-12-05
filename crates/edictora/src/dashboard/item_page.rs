@@ -51,6 +51,8 @@ enum Tab {
 pub struct DashboardItemPage<'a> {
     page: &'a CdpPage,
     publisher_id: String,
+    /// 設定の `googleAccount`。編集画面・プライバシー タブへ移るときも `authuser` を付け、別のアカウントへ戻らないようにする
+    google_account: Option<String>,
     item_id: Option<String>,
     diagnostics_dir: PathBuf,
     /// 今の画面の表示言語の文言セット（open_item / reload で判定する。判定前は None）
@@ -64,11 +66,13 @@ impl<'a> DashboardItemPage<'a> {
     pub fn new(
         page: &'a CdpPage,
         publisher_id: String,
+        google_account: Option<String>,
         diagnostics_dir: PathBuf,
     ) -> DashboardItemPage<'a> {
         DashboardItemPage {
             page,
             publisher_id,
+            google_account,
             item_id: None,
             diagnostics_dir,
             text: None,
@@ -225,6 +229,20 @@ impl<'a> DashboardItemPage<'a> {
         Ok(v.as_str().unwrap_or("").to_string())
     }
 
+    /// 画面の URL 欄（公式・ホームページ・サポート）の現在値を読む。ラベルで特定できない欄は含めない
+    /// （英語の画面などで見つからないときに、審査送信そのものを止めないため）
+    fn read_url_fields(&self, cancel: &CancelToken) -> Result<Vec<(ListingField, String)>> {
+        let t = self.t()?;
+        let inputs = self.collect(kinds::TEXT_INPUT, cancel)?;
+        let mut values = Vec::new();
+        for field in sel::URL_FIELDS {
+            if let Ok(element) = sel::pick_field_by_label(t, &inputs, field) {
+                values.push((field, self.value(kinds::TEXT_INPUT, element.index, cancel)?));
+            }
+        }
+        Ok(values)
+    }
+
     fn messages(&self, cancel: &CancelToken) -> Result<Vec<String>> {
         Ok(sel::parse_strings(
             &self.evaluate(&scripts::messages(self.t()?), cancel)?,
@@ -351,7 +369,13 @@ impl EditorPage for DashboardItemPage<'_> {
         self.tab = Tab::Listing;
         self.page.prepare_for_input(cancel)?;
         self.page
-            .navigate(&urls::edit_url(&self.publisher_id, item_id), cancel)
+            .navigate(
+                &urls::with_authuser(
+                    &urls::edit_url(&self.publisher_id, item_id),
+                    self.google_account.as_deref(),
+                ),
+                cancel,
+            )
             .map_err(|e| match e {
                 Error::Cdp(m) => Error::Dashboard(tr!(
                     "dashboard.could_not_open_the_edit_page_of",
@@ -770,12 +794,23 @@ impl ListingPage for DashboardItemPage<'_> {
             )));
         }
 
+        // ホームページ URL が空だと CWS は審査に送信させないので、ボタンを調べる前に専用のエラーで止める
+        let url_values = self.read_url_fields(cancel)?;
+        let blank = sel::blank_url_fields(&url_values);
+        if blank.contains(&ListingField::HomepageUrl) {
+            return Err(Error::WriteBlocked(tr!(
+                "dashboard.the_homepage_url_is_empty_cannot_submit"
+            )));
+        }
+
         let buttons = self.collect(kinds::BUTTON, cancel)?;
         let button = sel::pick_button(&buttons, submit)?;
         if button.disabled {
-            return Err(Error::WriteBlocked(tr!(
-                "dashboard.the_button_cannot_be_clicked_2",
-                submit = submit
+            // 原因を探せるよう、空欄の URL 欄と画面に出ている理由・警告メッセージをエラー文に添える
+            let shown = sel::result_messages(t, &self.messages(cancel)?);
+            let base = tr!("dashboard.the_button_cannot_be_clicked_2", submit = submit);
+            return Err(Error::WriteBlocked(sel::submit_blocked_message(
+                &base, &blank, &shown,
             )));
         }
         self.ensure_still_on_item(cancel)?;
@@ -1074,7 +1109,13 @@ impl PrivacyPage for DashboardItemPage<'_> {
         self.tab = Tab::Privacy;
         self.page.prepare_for_input(cancel)?;
         self.page
-            .navigate(&urls::privacy_url(&self.publisher_id, item_id), cancel)
+            .navigate(
+                &urls::with_authuser(
+                    &urls::privacy_url(&self.publisher_id, item_id),
+                    self.google_account.as_deref(),
+                ),
+                cancel,
+            )
             .map_err(|e| match e {
                 Error::Cdp(m) => Error::Dashboard(tr!(
                     "dashboard.could_not_open_the_privacy_tab",

@@ -71,6 +71,8 @@ Edictora 的訊息、差異輸出與說明文字提供九種語言：日文、�
 {
   // Optional. Defaults to %LOCALAPPDATA%\Edictora.Data\chrome-profile
   "profileDir": "%LOCALAPPDATA%\\Edictora.Data\\chrome-profile",
+  // 選填。管理 CWS 項目的 Google 帳號電子郵件（以 authuser 開啟控制台；帳號不同則停止）
+  "googleAccount": "you@example.com",
   "items": [
     {
       "itemId": "abcdefghijklmnopabcdefghijklmnop",   // 32-character CWS item ID
@@ -94,7 +96,7 @@ Edictora 的訊息、差異輸出與說明文字提供九種語言：日文、�
 
 - 若只提供 `description.file`，則整個檔案都會作為說明使用。
 - 擷取區段時，Edictora 會取起始標題之後、結束標題之前的行。它會去除前後的空白行與行尾空白，並將換行字元正規化為 `\n`。若找不到標題，就會以錯誤停止。
-- 沒有鍵的 URL 欄位會被忽略。`""` 表示該欄位應為空。
+- 沒有鍵的 URL 欄位會被忽略。`""` 表示該欄位應為空。但**首頁 URL（`homepageUrl`）是送交審查的必填項**：為空時 CWS 不允許送交，`submit` 會以專用錯誤停止，`push` / `diff` 在其未設定或為空白時給出警告。
 - 未知的鍵（例如拼字錯誤）會視為錯誤。允許註解與尾端逗號。
 
 #### 類別（選用）

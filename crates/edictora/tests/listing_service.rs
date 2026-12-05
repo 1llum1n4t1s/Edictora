@@ -404,6 +404,12 @@ fn submit_審査待ちのアイテムは送信を始めない() {
 
     assert!(matches!(r, Err(Error::WriteBlocked(_))));
     assert!(!page.log.iter().any(|l| l == "submit-dialog"));
+    // 書き込み不可で止まった送信も、原因を後から確かめられるよう診断スナップショットを保存する
+    assert!(
+        page.log
+            .iter()
+            .any(|l| l == &format!("capture submit-{ITEM}"))
+    );
 }
 
 // ───────── Rust 版で足したもの ─────────

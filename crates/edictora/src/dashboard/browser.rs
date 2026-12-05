@@ -17,6 +17,8 @@ use crate::cancel::CancelToken;
 use crate::cdp::{CdpClient, CdpPage, DEFAULT_TIMEOUT};
 use crate::chrome::{ChromeInstance, ChromeLaunchOptions, find_chrome, launch_or_attach};
 use crate::dashboard::item_page::DashboardItemPage;
+use crate::dashboard::page_scripts as scripts;
+use crate::dashboard::selectors as sel;
 use crate::dashboard::urls;
 use crate::error::{Error, Result};
 use crate::logging::{LogLevel, log};
@@ -39,6 +41,8 @@ pub struct DashboardBrowserOptions {
     /// ウィンドウを表示するか。false（既定）ならヘッドレスで起動し、作業中に前面へ出てこない。
     /// ログインは利用者の操作が要るので true で開くこと
     pub show_browser: bool,
+    /// CWS で使う Google アカウントのメールアドレス（設定の `googleAccount`。None なら既定のアカウントのまま）
+    pub google_account: Option<String>,
     /// 失敗時のページのスナップショット（テキスト）の保存先
     pub diagnostics_directory: PathBuf,
 }
@@ -59,6 +63,8 @@ pub struct DashboardBrowser {
     client: Arc<CdpClient>,
     page: Option<CdpPage>,
     publisher_id: Option<String>,
+    /// 設定の `googleAccount`。入口の URL の `authuser` と、画面のアカウントとの照合に使う
+    google_account: Option<String>,
     diagnostics_directory: PathBuf,
     disposed: bool,
 }
@@ -92,7 +98,7 @@ impl DashboardBrowser {
                 // ヘッドレスでは UA の差し替え（get_page）より前にダッシュボードへ通信しないよう、空のページで起動する。
                 // 入口へは ensure_logged_in が移動する
                 start_url: if options.show_browser {
-                    urls::ROOT.to_string()
+                    urls::root_url(options.google_account.as_deref())
                 } else {
                     "about:blank".to_string()
                 },
@@ -107,6 +113,7 @@ impl DashboardBrowser {
                 client,
                 page: None,
                 publisher_id: None,
+                google_account: options.google_account.clone(),
                 diagnostics_directory: options.diagnostics_directory.clone(),
                 disposed: false,
             }),
@@ -135,13 +142,15 @@ impl DashboardBrowser {
         }
         let page = self.page.as_ref().expect("get_page 済み");
         page.prepare_for_input(cancel)?;
-        page.navigate(urls::ROOT, cancel)?;
+        page.navigate(&urls::root_url(self.google_account.as_deref()), cancel)?;
 
         // ダッシュボードは読み込み後に publisherId 付きの URL へ移る。ログイン画面へ移れば未ログイン
         let deadline = Instant::now() + Duration::from_secs(30);
         while Instant::now() < deadline {
             let url = page.get_url(cancel)?;
             if let Some(pid) = urls::try_parse_publisher_id(url.as_deref()) {
+                // 設定のアカウントで開けているかを、書き込みの前に確かめる（別のアカウントなら publisherId を保持せず止める）
+                self.verify_account(page, cancel)?;
                 self.publisher_id = Some(pid);
                 log("ダッシュボードへのログインを確認しました", LogLevel::Info);
                 return Ok(());
@@ -154,6 +163,47 @@ impl DashboardBrowser {
         Err(Error::Dashboard(tr!(
             "dashboard.could_not_reach_the_dashboard_30_seconds"
         )))
+    }
+
+    /// 設定の `googleAccount` があれば、画面のアカウント ボタンの名前のメールと照合する（無ければ何もしない）。
+    /// ボタンは読み込み後に現れるので、一致・不一致が分かるまで少し待つ。不一致・読めないときはエラー。
+    /// メールはエラー文にもログにも出さない
+    fn verify_account(&self, page: &CdpPage, cancel: &CancelToken) -> Result<()> {
+        let Some(expected) = self.google_account.as_deref() else {
+            return Ok(());
+        };
+        // 言語の判定前なので、日本語の文言セットで読む（スナップショットは文言を使わない）
+        let text = sel::dashboard_text_for_lang(Some(""))?;
+        let script = scripts::snapshot(text);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let snapshot = page.evaluate(&script, cancel)?;
+            match urls::check_account(expected, snapshot.as_str().unwrap_or("")) {
+                urls::AccountCheck::Match => {
+                    log(
+                        "Google アカウントが設定と一致することを確認しました",
+                        LogLevel::Info,
+                    );
+                    return Ok(());
+                }
+                urls::AccountCheck::Mismatch => {
+                    log(
+                        "ダッシュボードのアカウントが設定の googleAccount と異なるため止めます",
+                        LogLevel::Error,
+                    );
+                    return Err(Error::Dashboard(tr!("dashboard.google_account_mismatch")));
+                }
+                urls::AccountCheck::NotFound => {}
+            }
+            if Instant::now() >= deadline {
+                log(
+                    "ダッシュボードのアカウントを読み取れないため止めます",
+                    LogLevel::Error,
+                );
+                return Err(Error::Dashboard(tr!("dashboard.google_account_not_found")));
+            }
+            cancel.sleep(Duration::from_millis(500))?;
+        }
     }
 
     /// 利用者が手動でログインしてダッシュボードに着くまで待つ。
@@ -178,7 +228,7 @@ impl DashboardBrowser {
         if !self.chrome.owned_by_tool() && self.find_dashboard_url(cancel)?.is_none() {
             self.browser_send(
                 "Target.createTarget",
-                Some(json!({ "url": urls::ROOT })),
+                Some(json!({ "url": urls::root_url(self.google_account.as_deref()) })),
                 cancel,
             )?;
         }
@@ -218,6 +268,7 @@ impl DashboardBrowser {
             (Some(pid), Some(page)) => Ok(DashboardItemPage::new(
                 page,
                 pid.clone(),
+                self.google_account.clone(),
                 self.diagnostics_directory.clone(),
             )),
             _ => Err(Error::Dashboard(tr!(

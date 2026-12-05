@@ -123,6 +123,18 @@ pub struct ExpectedItem {
 }
 
 impl ExpectedItem {
+    /// 設定のホームページ URL が未設定または空か。CWS はホームページ URL が空だと審査に送信できないので、
+    /// push / diff で警告するための判定（エラーにはしない）。テキストのロケールが無い（画像だけなど）ときは判断できないので false。
+    /// ロケールが複数あるときは、どのロケールにも空でない値が無い場合だけ true
+    pub fn lacks_homepage_url(&self) -> bool {
+        !self.locales.is_empty()
+            && !self.locales.iter().any(|l| {
+                l.values
+                    .get(&ListingField::HomepageUrl)
+                    .is_some_and(|v| !v.trim().is_empty())
+            })
+    }
+
     /// 「ストアの掲載情報」タブに対象があるか（テキストのロケール、またはカテゴリ）
     pub fn has_text(&self) -> bool {
         !self.locales.is_empty() || self.category.is_some()

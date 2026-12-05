@@ -305,7 +305,7 @@ pub fn push(
 }
 
 /// push 系の失敗の記録。ダッシュボード系の失敗のうちログイン切れ以外で `report_failure` を呼んでから、そのエラーを返す。
-/// 書き込み不可（WriteBlocked）でも記録する。submit は WriteBlocked を除くので条件が違い、submit の条件は呼び出し側に置く。
+/// 書き込み不可（WriteBlocked）でも記録する。submit も同じ条件（呼び出し側で判断する）。
 fn reported_push_failure<T>(
     page: &mut dyn EditorPage,
     operation: &str,
@@ -647,11 +647,9 @@ pub fn submit(
         };
     match run(page, confirm) {
         Ok(r) => Ok(r),
-        // スナップショットを保存する条件: ダッシュボード系の失敗のうち、ログイン切れと書き込み不可（WriteBlocked）以外。
-        // push 系（reported_push_failure。WriteBlocked でも保存する）と条件が違うので、条件は report_failure に入れず呼び出し側に置く。
-        Err(e)
-            if e.is_dashboard() && !matches!(e, Error::LoginRequired | Error::WriteBlocked(_)) =>
-        {
+        // スナップショットを保存する条件: ダッシュボード系の失敗のうち、ログイン切れ以外（push 系と同じ）。
+        // 送信ボタンが無効で止まった（WriteBlocked）ときも、原因（空欄の欄・画面の警告）を後から確かめられるよう保存する。
+        Err(e) if e.is_dashboard() && e != Error::LoginRequired => {
             report_failure(page, "submit", item_id, &e, progress);
             Err(e)
         }

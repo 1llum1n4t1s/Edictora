@@ -486,6 +486,42 @@ pub fn result_messages<S: AsRef<str>>(t: &DashboardText, messages: &[S]) -> Vec<
         .collect()
 }
 
+/// 掲載情報の URL 欄（公式・ホームページ・サポート）。審査送信前の空欄の確認で読む対象
+pub const URL_FIELDS: [ListingField; 3] = [
+    ListingField::OfficialUrl,
+    ListingField::HomepageUrl,
+    ListingField::SupportUrl,
+];
+
+/// 画面から読んだ URL 欄の値のうち、空（空白だけを含む）の欄を元の並びのまま返す。
+/// CWS はホームページ URL が空だと審査に送信できないので、送信前の確認と、送信ボタンが無効なときの原因表示に使う
+pub fn blank_url_fields(values: &[(ListingField, String)]) -> Vec<ListingField> {
+    values
+        .iter()
+        .filter(|(_, v)| v.trim().is_empty())
+        .map(|(f, _)| *f)
+        .collect()
+}
+
+/// 送信ボタンが無効で止まるときのエラー文。基本の文に、空欄の URL 欄の名前と、画面に出ている理由・警告メッセージを添える
+/// （どちらも無ければ基本の文のまま）。`shown` は `result_messages` を通した一覧
+pub fn submit_blocked_message(base: &str, blank: &[ListingField], shown: &[String]) -> String {
+    let mut text = base.to_string();
+    if !blank.is_empty() {
+        let names = blank
+            .iter()
+            .map(|f| f.display_name())
+            .collect::<Vec<_>>()
+            .join(trs!("cli.name_separator"));
+        text.push_str(&tr!("dashboard.empty_url_fields", names = names));
+    }
+    if !shown.is_empty() {
+        let joined = shown.join(" / ");
+        text.push_str(&tr!("dashboard.shown", joined = joined));
+    }
+    text
+}
+
 /// 1 つのメッセージが成功の語 `keyword` を表しているか。
 ///
 /// - 日本語（`match_whole_word` が false）: 従来どおりの部分一致（実画面で確認した判定を変えない）

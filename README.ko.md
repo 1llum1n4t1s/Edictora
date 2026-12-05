@@ -71,6 +71,8 @@ Edictora의 메시지, diff 출력, 도움말은 일본어, 영어, 중국어 �
 {
   // Optional. Defaults to %LOCALAPPDATA%\Edictora.Data\chrome-profile
   "profileDir": "%LOCALAPPDATA%\\Edictora.Data\\chrome-profile",
+  // 선택. CWS 항목을 관리하는 Google 계정의 이메일(authuser로 대시보드를 열고, 다른 계정이면 중단)
+  "googleAccount": "you@example.com",
   "items": [
     {
       "itemId": "abcdefghijklmnopabcdefghijklmnop",   // 32-character CWS item ID
@@ -94,7 +96,7 @@ Edictora의 메시지, diff 출력, 도움말은 일본어, 영어, 중국어 �
 
 - `description.file`만 지정하면 파일 전체가 설명으로 사용됩니다.
 - 구간을 추출할 때 Edictora는 시작 제목 뒤부터 종료 제목 앞까지의 줄을 가져옵니다. 앞뒤의 빈 줄과 줄 끝의 공백을 제거하고, 줄바꿈은 `\n`으로 통일합니다. 제목을 찾지 못하면 오류로 중지합니다.
-- 키가 없는 URL 필드는 무시됩니다. `""`는 해당 필드를 비워야 한다는 뜻입니다.
+- 키가 없는 URL 필드는 무시됩니다. `""`는 해당 필드를 비워야 한다는 뜻입니다. 단 **홈페이지 URL(`homepageUrl`)은 심사 제출에 필수**입니다. 비어 있으면 CWS가 제출을 허용하지 않으므로 `submit`은 전용 오류로 중단하고, `push` / `diff`는 설정에 없거나 비어 있을 때 경고합니다.
 - 알 수 없는 키(오타 등)는 오류입니다. 주석과 후행 쉼표는 허용됩니다.
 
 #### 카테고리(선택)
