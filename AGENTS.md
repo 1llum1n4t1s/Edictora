@@ -14,5 +14,6 @@ Chrome Web Store（CWS）の掲載情報（説明・URL・画像・「プライ�
 - コメント・コミットは日本語、人向け文言は 9 言語、依存は最小限: [coding-conventions](docs/agents/coding-conventions.md)
 - 設定・プロファイル・ログの保存先と MSIX リダイレクト: [storage-paths](docs/agents/storage-paths.md)
 - fmt・clippy・test。テストで Chrome を起動しない: [build-and-test](docs/agents/build-and-test.md)
+- 「プライバシー」タブ・カテゴリ・URL 欄の操作を変える前に実画面の確認結果を読む: [listing-fields-verification](docs/agents/listing-fields-verification.md)
 - 未確認の画面状態と既知のリスク: [known-issues](docs/agents/known-issues.md)
 - リリースは `/vava` とタグ push の CI: [release-process](docs/agents/release-process.md)（[docs/release.md](docs/release.md)）
