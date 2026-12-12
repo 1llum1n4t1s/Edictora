@@ -4,6 +4,18 @@ Edictoraの利用者に影響する変更を記録します。1.0.5 以前は、
 
 ## Unreleased
 
+## 1.0.23 - 2026-12-12
+
+### 追加
+
+- `edictora api <action> --item <id>` を追加しました。運用を終える KG.cws-mcp の機能を移し、Chrome も `config.json` も使わずに Chrome Web Store API v2 を直接呼びます。action は `status` / `upload` / `publish` / `upload-and-publish` / `cancel-submission` / `deploy-percentage` / `rollback` / `reviews` / `rating-summary` / `metrics`。書き込み系は `--yes` が必要です（`rollback` は `--validate-only` なら不要）。認証は環境変数 `CWS_CLIENT_ID` / `CWS_CLIENT_SECRET` / `CWS_REFRESH_TOKEN` / `CWS_PUBLISHER_ID`（OAuth の refresh token。service account は非対応）で、接続先を変える手段はありません。`CWS_PUBLISHER_ID` には実際の publisherId（`me` は不可、8 文字以上）を指定します。読み取りの action（`status` / `rating-summary` / `reviews` / `metrics`）は実際の CWS API で確かめましたが、書き込みの action はまだ実 API で確かめていません
+- 終了コード 6（結果不明・一部だけ反映された可能性）を足しました。`api` の書き込みで、送った後に応答が無いまま失敗したときや、5xx が返ったとき、upload が処理中・完了不明のとき、upload 後の publish が失敗したときに返ります。再アップロードの前に `api status` で確かめてください。終了コード 2 には環境変数の不足・不正も含みます
+- MCP のツールを 5 つから 15 に増やしました（`edictora_api_*` を 10 個追加。書き込みの 6 つは `confirm: true` が必要で、`edictora_api_rollback` は `validateOnly: true` なら不要）。環境変数は MCP サーバーの env に設定します。Setup による Claude Code・Codex への直接登録には env が付かないので、その登録では API ツールは終了コード 2 で終わります（Toolport の登録の env に `CWS_*` を足してください）
+
+### 変更
+
+- 審査の取り消しは、掲載情報の書き込み（`push`）では引き続きしません。`api cancel-submission --yes` を明示したときだけ API で取り消します
+
 ## 1.0.22 - 2026-12-06
 
 ### 変更
