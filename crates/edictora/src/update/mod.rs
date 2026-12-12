@@ -42,7 +42,7 @@ use std::time::Duration;
 
 use crate::cancel::CancelToken;
 use crate::error::{Error, Result};
-use crate::net::winhttp::{self as net, HttpError, HttpRequest, ResponseSink};
+use crate::net::winhttp::{self as net, HttpError, HttpMethod, HttpRequest, ResponseSink};
 
 use apply::{ApplyLauncher, ProcessApplyLauncher, apply_args};
 use feed::{FeedAsset, UpdateCheck, check_for_updates, parse_feed};
@@ -152,6 +152,8 @@ pub fn fetch_feed(
     }
     let response = net::send(
         HttpRequest {
+            method: HttpMethod::Get,
+            body: Vec::new(),
             target: source.feed_target(
                 &manifest.channel,
                 &manifest.version.to_string(),

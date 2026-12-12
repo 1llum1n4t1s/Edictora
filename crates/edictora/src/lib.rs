@@ -13,6 +13,7 @@
 //! - [`update`] — Velopack でインストールされたときの更新の確認・ダウンロード・適用の起動（`edictora update` と `edictora-updater.exe`）
 //! - [`install`] — Velopack のフック（`--veloapp-*`）、ログオン時の自動更新・PATH の登録と、MCP サーバーの Claude Code・Codex への登録・解除（Toolport 経由の提供の判定を含む）
 //! - [`privacy`] — ダッシュボードの「プライバシー」タブ（単一用途・権限の正当性・データ使用）のモデル・正本の組み立て・比較
+//! - [`cws_api`] — Chrome Web Store API（v2。`edictora api`）の認証・要求・結果の判定・伏せ字。ブラウザは使わない
 //! - [`services`] — pull / diff / push / submit の手順と中止判断
 //! - [`cli`] — 引数・出力・終了コード
 //! - [`mcp`] — MCP サーバー（`edictora mcp`）。AI エージェント向けに CLI と同じ処理を標準入出力で公開する
@@ -25,6 +26,7 @@ pub mod cdp;
 pub mod chrome;
 pub mod cli;
 pub mod config;
+pub mod cws_api;
 pub mod dashboard;
 pub mod error;
 pub mod i18n;

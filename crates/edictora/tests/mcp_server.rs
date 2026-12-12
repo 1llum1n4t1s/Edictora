@@ -9,6 +9,7 @@
 //! - 検索で見つかるよう、説明に Chrome Web Store・store listing・description などの英語の語が入っている（AI が読む文言は英語に統一）
 
 use edictora::cancel::CancelToken;
+use edictora::cws_api::{CwsApiSetup, CwsEndpoints, CwsEnv};
 use edictora::dashboard::browser::{DashboardBrowser, DashboardBrowserOptions};
 use edictora::mcp::{self, ArgumentError, build_cli_args, tool_definitions, tool_result_from_cli};
 use serde_json::{Value, json};
@@ -24,6 +25,19 @@ fn no_browser(_: &DashboardBrowserOptions, _: &CancelToken) -> edictora::Result<
     panic!("このテストでは Chrome を開いてはいけません");
 }
 
+/// 環境変数が 1 つも設定されていない API 設定（`edictora_api_*` は通信の前に誤りになる。接続先は使われない）
+fn unconfigured_api() -> CwsApiSetup {
+    CwsApiSetup {
+        endpoints: CwsEndpoints::loopback(1),
+        env: CwsEnv {
+            client_id: None,
+            client_secret: None,
+            refresh_token: None,
+            publisher_id: None,
+        },
+    }
+}
+
 /// 入力の文字列をそのまま送り、返ってきた出力の各行を JSON として返す
 fn exchange_text(dir_name: &str, input: String) -> Vec<Value> {
     let dir = work_dir(dir_name);
@@ -33,6 +47,7 @@ fn exchange_text(dir_name: &str, input: String) -> Vec<Value> {
         &mut output,
         test_paths(&dir),
         &no_browser,
+        &unconfigured_api(),
     );
     let text = String::from_utf8(output).expect("UTF-8");
     text.lines()
@@ -191,12 +206,13 @@ mod tools_list {
     }
 
     #[test]
-    fn ツールは5つで順序が決まっている() {
+    fn ツールは15個で順序が決まっている() {
         let names: Vec<String> = tools()
             .iter()
             .map(|t| t["name"].as_str().unwrap().to_string())
             .collect();
 
+        // 掲載情報の 5 つの後ろに、Chrome Web Store API の 10 個が並ぶ
         assert_eq!(
             names,
             [
@@ -204,7 +220,17 @@ mod tools_list {
                 "edictora_diff",
                 "edictora_pull",
                 "edictora_push",
-                "edictora_submit"
+                "edictora_submit",
+                "edictora_api_status",
+                "edictora_api_upload",
+                "edictora_api_publish",
+                "edictora_api_upload_and_publish",
+                "edictora_api_cancel_submission",
+                "edictora_api_deploy_percentage",
+                "edictora_api_rollback",
+                "edictora_api_reviews",
+                "edictora_api_rating_summary",
+                "edictora_api_metrics"
             ]
         );
     }
@@ -292,8 +318,10 @@ mod tools_list {
     fn 説明に検索で見つかる語を含める() {
         // 2026-11-15、AI が Edictora に気付かず、期限切れの CWS メタデータ API を探していた。
         // 「chrome web store listing description」などで引っかかるようにする
+        // 対象は掲載情報の 5 ツール（edictora_api_* は Chrome Web Store API のツールで、別のテストが見る）
         let missing: Vec<String> = tool_definitions()
             .iter()
+            .filter(|t| !t["name"].as_str().unwrap().starts_with("edictora_api_"))
             .filter(|t| {
                 let d = t["description"].as_str().unwrap();
                 !(d.contains("Chrome Web Store")
@@ -387,7 +415,7 @@ mod tools_call {
         assert!(
             result["isError"] == true
                 && text.starts_with(
-                    "Exit code: 2 (invalid arguments or config (Chrome was not opened))"
+                    "Exit code: 2 (invalid arguments, config or environment variables (Chrome was not opened and nothing was sent))"
                 )
                 && !text.contains("panicked"),
             "{result}"
@@ -968,7 +996,7 @@ mod tool_result_from_cli {
             (&result["isError"], text_of(&result).as_str()),
             (
                 &json!(true),
-                "Exit code: 2 (invalid arguments or config (Chrome was not opened))\n"
+                "Exit code: 2 (invalid arguments, config or environment variables (Chrome was not opened and nothing was sent))\n"
             )
         );
     }
@@ -1053,6 +1081,473 @@ fn exchange_exe(dir_name: &str, lang: &str, messages: &[Value]) -> Vec<Value> {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap_or_else(|_| panic!("JSON でない行: {l}")))
         .collect()
+}
+
+/// Chrome Web Store API の 10 ツール（`edictora_api_*`）。CLI の `edictora api <action>` の薄い皮で、Chrome は開かない
+mod api_tools {
+    use super::*;
+
+    const API_TOOLS: [&str; 10] = [
+        "edictora_api_status",
+        "edictora_api_upload",
+        "edictora_api_publish",
+        "edictora_api_upload_and_publish",
+        "edictora_api_cancel_submission",
+        "edictora_api_deploy_percentage",
+        "edictora_api_rollback",
+        "edictora_api_reviews",
+        "edictora_api_rating_summary",
+        "edictora_api_metrics",
+    ];
+    const READ_TOOLS: [&str; 4] = [
+        "edictora_api_status",
+        "edictora_api_reviews",
+        "edictora_api_rating_summary",
+        "edictora_api_metrics",
+    ];
+    const WRITE_TOOLS: [&str; 6] = [
+        "edictora_api_upload",
+        "edictora_api_publish",
+        "edictora_api_upload_and_publish",
+        "edictora_api_cancel_submission",
+        "edictora_api_deploy_percentage",
+        "edictora_api_rollback",
+    ];
+
+    fn args(name: &str, v: Value) -> Vec<String> {
+        build_cli_args(name, &v).unwrap().unwrap()
+    }
+
+    fn error(name: &str, v: Value) -> String {
+        build_cli_args(name, &v).unwrap_err().0
+    }
+
+    fn required(name: &str) -> Vec<String> {
+        tool(name)["inputSchema"]["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn 読み取りの4つは読み取り専用で冪等と示す() {
+        for name in READ_TOOLS {
+            let a = &tool(name)["annotations"];
+
+            assert_eq!(
+                (
+                    a["readOnlyHint"].as_bool(),
+                    a["destructiveHint"].as_bool(),
+                    a["idempotentHint"].as_bool(),
+                    a["openWorldHint"].as_bool()
+                ),
+                (Some(true), Some(false), Some(true), Some(true)),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn 書き込みの6つは破壊的で冪等でないと示す() {
+        for name in WRITE_TOOLS {
+            let a = &tool(name)["annotations"];
+
+            assert_eq!(
+                (
+                    a["readOnlyHint"].as_bool(),
+                    a["destructiveHint"].as_bool(),
+                    a["idempotentHint"].as_bool(),
+                    a["openWorldHint"].as_bool()
+                ),
+                (Some(false), Some(true), Some(false), Some(true)),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn 引数は宣言した名前だけでitemが必須() {
+        for name in API_TOOLS {
+            let schema = &tool(name)["inputSchema"];
+
+            assert_eq!(schema["additionalProperties"], json!(false), "{name}");
+            assert!(required(name).contains(&"item".to_string()), "{name}");
+        }
+    }
+
+    #[test]
+    fn 書き込みはconfirmが必須でrollbackだけ除く() {
+        for name in WRITE_TOOLS {
+            let has = required(name).contains(&"confirm".to_string());
+
+            assert_eq!(has, name != "edictora_api_rollback", "{name}");
+        }
+        for name in READ_TOOLS {
+            assert!(
+                !property_names(name).contains(&"confirm".to_string()),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn 説明は英語だけで検索語を含む() {
+        for name in API_TOOLS {
+            let d = tool(name)["description"].as_str().unwrap().to_string();
+
+            assert!(d.is_ascii(), "{name}: {d}");
+            assert!(d.contains("Chrome Web Store API"), "{name}: {d}");
+        }
+        let publish = tool("edictora_api_publish")["description"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            publish.contains("publish") && publish.contains("review"),
+            "{publish}"
+        );
+        let upload = tool("edictora_api_upload")["description"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(upload.contains("package"), "{upload}");
+    }
+
+    #[test]
+    fn ロールバックの警告と検証のみの案内を説明に書く() {
+        let d = tool("edictora_api_rollback")["description"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        assert!(d.contains("WARNING") && d.contains("without review"), "{d}");
+        assert!(d.contains("validateOnly"), "{d}");
+    }
+
+    #[test]
+    fn 割合配信の条件を説明に書く() {
+        let d = tool("edictora_api_deploy_percentage")["description"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        assert!(
+            d.contains("larger than the current") && d.contains("10,000"),
+            "{d}"
+        );
+    }
+
+    #[test]
+    fn 状態の確認は項目だけを渡す() {
+        assert_eq!(
+            args("edictora_api_status", json!({ "item": ITEM })),
+            ["api", "status", &format!("--item={ITEM}")]
+        );
+    }
+
+    #[test]
+    fn 項目idは既存のツールと同じ形式だけを受け付ける() {
+        assert!(
+            error(
+                "edictora_api_status",
+                json!({ "item": ITEM.to_uppercase() })
+            )
+            .contains("32-character")
+        );
+        assert!(error("edictora_api_status", json!({ "item": "short" })).contains("item"));
+        assert!(error("edictora_api_status", json!({})).contains("item"));
+    }
+
+    #[test]
+    fn 書き込みはconfirmがtrueでなければcliを呼ぶ前に誤りにする() {
+        let cases = [
+            (
+                "edictora_api_upload",
+                json!({ "item": ITEM, "zipPath": "C:\\x\\a.zip" }),
+            ),
+            ("edictora_api_publish", json!({ "item": ITEM })),
+            (
+                "edictora_api_upload_and_publish",
+                json!({ "item": ITEM, "zipPath": "C:\\x\\a.zip" }),
+            ),
+            ("edictora_api_cancel_submission", json!({ "item": ITEM })),
+            (
+                "edictora_api_deploy_percentage",
+                json!({ "item": ITEM, "percent": 50 }),
+            ),
+            (
+                "edictora_api_rollback",
+                json!({ "item": ITEM, "newVersion": "1.2.3", "reason": "bad build" }),
+            ),
+        ];
+        for (name, base) in cases {
+            for confirm in [None, Some(json!(false)), Some(json!("true"))] {
+                let mut v = base.clone();
+                if let Some(c) = confirm {
+                    v["confirm"] = c;
+                }
+
+                let message = error(name, v);
+
+                assert!(message.contains("confirm"), "{name}: {message}");
+            }
+        }
+    }
+
+    #[test]
+    fn confirmがあれば_yesを付ける() {
+        assert_eq!(
+            args(
+                "edictora_api_cancel_submission",
+                json!({ "item": ITEM, "confirm": true })
+            ),
+            [
+                "api",
+                "cancel-submission",
+                &format!("--item={ITEM}"),
+                "--yes"
+            ]
+        );
+        assert_eq!(
+            args(
+                "edictora_api_deploy_percentage",
+                json!({ "item": ITEM, "percent": 25, "confirm": true })
+            ),
+            [
+                "api",
+                "deploy-percentage",
+                &format!("--item={ITEM}"),
+                "--percent=25",
+                "--yes"
+            ]
+        );
+    }
+
+    #[test]
+    fn 検証のみのロールバックはconfirmが要らず_yesを付けない() {
+        let cli = args(
+            "edictora_api_rollback",
+            json!({ "item": ITEM, "newVersion": "1.2.3", "reason": "bad build", "validateOnly": true }),
+        );
+
+        assert_eq!(
+            cli,
+            [
+                "api",
+                "rollback",
+                &format!("--item={ITEM}"),
+                "--new-version=1.2.3",
+                "--reason=bad build",
+                "--validate-only"
+            ]
+        );
+    }
+
+    #[test]
+    fn 本当のロールバックはconfirmがあれば_yesを付ける() {
+        let cli = args(
+            "edictora_api_rollback",
+            json!({
+                "item": ITEM, "newVersion": "1.2.3", "reason": "bad build",
+                "targetVersion": "1.0.0", "confirm": true
+            }),
+        );
+
+        assert_eq!(cli.last().unwrap(), "--yes");
+        assert!(
+            cli.contains(&"--target-version=1.0.0".to_string()),
+            "{cli:?}"
+        );
+        assert!(!cli.contains(&"--validate-only".to_string()), "{cli:?}");
+    }
+
+    #[test]
+    fn 値は必ず_opt_value_の1引数にしてオプションの注入を防ぐ() {
+        let cli = args(
+            "edictora_api_rollback",
+            json!({
+                "item": ITEM, "newVersion": "1.2.3",
+                "reason": "--yes --item=zzz", "validateOnly": true
+            }),
+        );
+
+        // 値の `--yes` は 1 つの引数 `--reason=...` の中に閉じ込められ、別の引数にならない
+        assert!(
+            cli.contains(&"--reason=--yes --item=zzz".to_string()),
+            "{cli:?}"
+        );
+        assert!(!cli.contains(&"--yes".to_string()), "{cli:?}");
+        assert_eq!(
+            cli.iter().filter(|a| a.starts_with("--item")).count(),
+            1,
+            "{cli:?}"
+        );
+    }
+
+    #[test]
+    fn zipの場所は絶対パスだけ() {
+        let message = error(
+            "edictora_api_upload",
+            json!({ "item": ITEM, "zipPath": "dist\\a.zip", "confirm": true }),
+        );
+
+        assert!(
+            message.contains("zipPath") && message.contains("absolute"),
+            "{message}"
+        );
+        assert!(
+            error(
+                "edictora_api_upload",
+                json!({ "item": ITEM, "confirm": true })
+            )
+            .contains("zipPath")
+        );
+    }
+
+    #[test]
+    fn アップロードと公開は公開のオプションを順に並べる() {
+        let cli = args(
+            "edictora_api_upload_and_publish",
+            json!({
+                "item": ITEM, "zipPath": "C:\\x\\a.zip", "staged": true, "deployPercentage": 10,
+                "skipReview": true, "blockOnWarnings": true, "preflight": false, "confirm": true
+            }),
+        );
+
+        assert_eq!(
+            cli,
+            [
+                "api",
+                "upload-and-publish",
+                &format!("--item={ITEM}"),
+                "--zip=C:\\x\\a.zip",
+                "--staged",
+                "--deploy-percentage=10",
+                "--skip-review",
+                "--block-on-warnings",
+                "--no-preflight",
+                "--yes"
+            ]
+        );
+    }
+
+    #[test]
+    fn 指標は複数を繰り返しの引数にする() {
+        let cli = args(
+            "edictora_api_metrics",
+            json!({
+                "item": ITEM, "metrics": ["installs", "users"], "dimension": "country",
+                "firstDate": "2026-01-01", "lastDate": "2026-01-31", "pageSize": 100, "pageToken": "t"
+            }),
+        );
+
+        assert_eq!(
+            cli,
+            [
+                "api",
+                "metrics",
+                &format!("--item={ITEM}"),
+                "--metric=installs",
+                "--metric=users",
+                "--dimension=country",
+                "--first-date=2026-01-01",
+                "--last-date=2026-01-31",
+                "--page-size=100",
+                "--page-token=t"
+            ]
+        );
+        assert!(
+            error(
+                "edictora_api_metrics",
+                json!({ "item": ITEM, "metrics": [] })
+            )
+            .contains("metrics")
+        );
+    }
+
+    #[test]
+    fn 型の誤りと未知の引数は誤りにする() {
+        assert!(
+            error(
+                "edictora_api_reviews",
+                json!({ "item": ITEM, "pageSize": "10" })
+            )
+            .contains("pageSize")
+        );
+        assert!(
+            error(
+                "edictora_api_reviews",
+                json!({ "item": ITEM, "pageSize": -1 })
+            )
+            .contains("pageSize")
+        );
+        assert!(
+            error(
+                "edictora_api_status",
+                json!({ "item": ITEM, "confirm": true })
+            )
+            .contains("confirm")
+        );
+        assert!(
+            error(
+                "edictora_api_status",
+                json!({ "item": ITEM, "profile": "x" })
+            )
+            .contains("profile")
+        );
+        assert!(
+            error(
+                "edictora_api_publish",
+                json!({ "item": ITEM, "confirm": true, "staged": "yes" })
+            )
+            .contains("staged")
+        );
+    }
+
+    #[test]
+    fn 結果の不明は終了コード6で失敗として示す() {
+        let result = tool_result_from_cli(6, "", "x\n");
+        let text = text_of(&result);
+
+        assert_eq!(result["isError"], json!(true));
+        assert!(text.contains("Exit code: 6"), "{text}");
+        assert!(
+            text.contains("edictora_api_status") && text.contains("do not re-upload"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn 環境変数が無ければ通信せず終了コード2で環境変数名だけを示す() {
+        let replies = exchange(
+            "mcp-api-no-env",
+            &[call(1, "edictora_api_status", json!({ "item": ITEM }))],
+        );
+
+        let result = &by_id(&replies, 1)["result"];
+        let text = text_of(result);
+        assert_eq!(result["isError"], json!(true), "{text}");
+        assert!(text.contains("Exit code: 2"), "{text}");
+        assert!(text.contains("CWS_REFRESH_TOKEN"), "{text}");
+    }
+
+    #[test]
+    fn 書き込みツールはconfirmが無ければ誤りで返す() {
+        let replies = exchange(
+            "mcp-api-no-confirm",
+            &[call(
+                1,
+                "edictora_api_cancel_submission",
+                json!({ "item": ITEM }),
+            )],
+        );
+
+        let result = &by_id(&replies, 1)["result"];
+        assert_eq!(result["isError"], json!(true), "{result}");
+        assert!(text_of(result).contains("confirm"), "{result}");
+    }
 }
 
 mod exe {

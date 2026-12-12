@@ -457,3 +457,24 @@ fn redact_diagnostics_publisher_idと氏名とメールアドレスをまとめ�
     // publisherId が空でも、アカウントの伏せ字は行う
     assert!(!redact_diagnostics(&text, "").contains("taro@example.com"));
 }
+
+#[test]
+fn ログのredactはapiのurlのpublishers直後も伏せる() {
+    // Chrome Web Store API の URL（`/v2/publishers/{publisherId}/items/...`）。ダッシュボードの devconsole/ とは別の形
+    let text = format!(
+        "GET https://chromewebstore.googleapis.com/v2/publishers/{PUBLISHER}/items/{ITEM}:fetchStatus?x=1 / Publishers/{PUBLISHER}"
+    );
+
+    let redacted = redact(&text);
+
+    assert!(!redacted.contains(PUBLISHER), "{redacted}");
+    assert!(
+        redacted.contains(&format!(
+            "publishers/<publisher>/items/{ITEM}:fetchStatus?x=1"
+        )),
+        "{redacted}"
+    );
+    // 大文字小文字を区別せず、2 回かけても変わらない
+    assert!(redacted.contains("Publishers/<publisher>"), "{redacted}");
+    assert_eq!(redacted, redact(&redacted));
+}

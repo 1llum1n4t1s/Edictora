@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use crate::cancel::CancelToken;
 use crate::error::Result;
-use crate::net::winhttp::{self as net, HttpRequest, ResponseSink};
+use crate::net::winhttp::{self as net, HttpMethod, HttpRequest, ResponseSink};
 
 use super::feed::{FeedAsset, is_safe_file_name};
 use super::hash::file_digests;
@@ -201,6 +201,8 @@ fn download_to(
 ) -> Result<()> {
     let response = net::send(
         HttpRequest {
+            method: HttpMethod::Get,
+            body: Vec::new(),
             target: source.package_target(&asset.file_name),
             headers: Vec::new(),
             timeout: DOWNLOAD_OP_TIMEOUT,

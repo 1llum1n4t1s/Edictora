@@ -19,7 +19,7 @@ mod common;
 use common::Scratch;
 use edictora::cancel::CancelToken;
 use edictora::net::winhttp::{
-    HttpError, HttpRequest, HttpResponse, HttpTarget, ResponseSink, send,
+    HttpError, HttpMethod, HttpRequest, HttpResponse, HttpTarget, ResponseSink, send,
 };
 
 /// テスト用の架空の秘密（ヘッダーの値。エラー文に出ないことを確かめる）
@@ -104,6 +104,8 @@ fn request(
     total: Duration,
 ) -> HttpRequest {
     HttpRequest {
+        method: HttpMethod::Get,
+        body: Vec::new(),
         target: HttpTarget {
             secure: false,
             host: host.to_string(),
@@ -492,4 +494,157 @@ fn ファイルを作れなければ失敗する() {
         matches!(&e, HttpError::Failed(m) if m.starts_with("ダウンロード先のファイルを作れませんでした")),
         "{e:?}"
     );
+}
+
+// ───── POST（Chrome Web Store API の upload・publish などが使う） ─────
+
+/// POST の本文まで受け取った偽サーバーの記録
+#[derive(Debug)]
+struct ReceivedPost {
+    head: Received,
+    body: Vec<u8>,
+}
+
+/// 1 回だけ応答する偽サーバー。ヘッダーの後ろの本文を `Content-Length` の分だけ読む（無ければ読まない）
+fn serve_post_once(response: Vec<u8>) -> (u16, mpsc::Receiver<ReceivedPost>) {
+    use std::io::Read;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut request_line = String::new();
+        reader.read_line(&mut request_line).unwrap();
+        let mut headers = Vec::new();
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let line = line.trim_end().to_string();
+            if line.is_empty() {
+                break;
+            }
+            headers.push(line);
+        }
+        let head = Received {
+            request_line: request_line.trim_end().to_string(),
+            headers,
+        };
+        let length: usize = head
+            .header("content-length")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        let mut body = vec![0u8; length];
+        reader.read_exact(&mut body).unwrap();
+        let _ = tx.send(ReceivedPost { head, body });
+        let _ = stream.write_all(&response);
+        let _ = stream.flush();
+    });
+    (port, rx)
+}
+
+fn post_request(port: u16, body: Vec<u8>, headers: Vec<String>) -> HttpRequest {
+    let mut req = request(
+        "127.0.0.1",
+        port,
+        headers,
+        Duration::from_secs(10),
+        Duration::from_secs(12),
+    );
+    req.method = HttpMethod::Post;
+    req.body = body;
+    req
+}
+
+#[test]
+fn POSTは本文とContent_Typeをそのまま送る() {
+    let (port, rx) = serve_post_once(http_response("200 OK", b"{}"));
+    let payload = b"PK\x03\x04\x00binary\xff\xfe".to_vec();
+
+    let r = send(
+        post_request(
+            port,
+            payload.clone(),
+            vec!["Content-Type: application/zip".into()],
+        ),
+        memory(1024),
+        &CancelToken::new(),
+    )
+    .unwrap();
+
+    assert_eq!((r.status, r.body.as_slice()), (200, b"{}".as_slice()));
+    let got = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(got.head.request_line, "POST /x?channel=win HTTP/1.1");
+    assert_eq!(
+        got.head.header("content-type").as_deref(),
+        Some("application/zip")
+    );
+    assert_eq!(
+        got.head.header("content-length"),
+        Some(payload.len().to_string())
+    );
+    assert_eq!(got.body, payload);
+}
+
+#[test]
+fn 本文なしのPOSTもContent_Lengthが0で送られる() {
+    // 本文のない POST（publish・cancel など）で `Content-Length: 0` が付くことの確認。
+    // 付かないと、サーバー側が本文の長さを決められず 411 などで失敗しうる
+    let (port, rx) = serve_post_once(http_response("200 OK", b"{}"));
+
+    let r = send(
+        post_request(port, Vec::new(), vec![]),
+        memory(1024),
+        &CancelToken::new(),
+    )
+    .unwrap();
+
+    assert_eq!(r.status, 200);
+    let got = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(got.head.request_line, "POST /x?channel=win HTTP/1.1");
+    assert_eq!(
+        got.head.header("content-length").as_deref(),
+        Some("0"),
+        "{:?}",
+        got.head.headers
+    );
+    assert!(got.body.is_empty());
+}
+
+#[test]
+fn POSTの秘密のヘッダーの値はエラー文に出ない() {
+    let e = rejected(|r| {
+        r.method = HttpMethod::Post;
+        r.body = b"body-DO-NOT-LEAK".to_vec();
+        r.headers = vec!["X-Bad: a\r\nb".to_string(), format!("X-Secret: {SECRET}")];
+    });
+
+    assert_no_secret(&e);
+    assert!(!format!("{e:?}").contains("body-DO-NOT-LEAK"), "{e:?}");
+}
+
+#[test]
+fn GETに本文を付けたら送らない() {
+    let e = rejected(|r| r.body = b"x".to_vec());
+
+    assert!(matches!(e, HttpError::Failed(_)), "{e:?}");
+}
+
+#[test]
+fn POSTの応答がリダイレクトでも追わない() {
+    let (port, rx) = serve_post_once(
+        b"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:1/elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            .to_vec(),
+    );
+
+    let r = send(
+        post_request(port, b"abc".to_vec(), vec![]),
+        memory(1024),
+        &CancelToken::new(),
+    )
+    .unwrap();
+
+    assert_eq!(r.status, 307);
+    let _ = rx.recv_timeout(Duration::from_secs(5)).unwrap();
 }

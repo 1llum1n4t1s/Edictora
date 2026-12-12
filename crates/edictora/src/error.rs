@@ -6,6 +6,8 @@
 //! - `Cdp` / `Timeout` / `JavaScript` / `Io` … 下位層の失敗（C# では `DashboardException` ではない例外）
 //! - `Update` … 自動更新（`edictora update`・`edictora-updater.exe`）の失敗（未インストール・配信元に届かない・
 //!   フィードの形の誤り・ダウンロードの検証失敗・Update.exe を起動できない）。終了コード 1
+//! - `Api` / `OutcomeUnknown` … Chrome Web Store API（`edictora api`）の失敗。前者は失敗が確定（終了コード 1）、
+//!   後者は書き込みを送った後に結果が分からない（終了コード 6）
 //! - `Cancelled` … Ctrl+C による中断（終了コード 130）
 //!
 //! 手順側（`services.rs`）は「DashboardException 系か」で扱いを変えるため、
@@ -38,6 +40,13 @@ pub enum Error {
     Io(String),
     /// 自動更新の失敗（未インストール・通信・フィード・検証・Update.exe の起動）
     Update(String),
+    /// Chrome Web Store API（`edictora api`）の失敗が確定した（HTTP エラー・トークンの取得失敗・
+    /// 読み取りの通信失敗など）。終了コード 1
+    Api(String),
+    /// Chrome Web Store API への書き込みを送った後、結果が分からない・一部だけ反映されたかもしれない
+    /// （応答が無いまま通信が切れた・時間切れ・中断、upload が処理中、upload 後の publish の失敗）。
+    /// 再実行すると二重に反映されうるので、利用者に状態の確認を促す。終了コード 6
+    OutcomeUnknown(String),
     /// 利用者による中断（Ctrl+C）
     Cancelled,
 }
@@ -63,7 +72,9 @@ impl Error {
             | Error::Timeout(m)
             | Error::JavaScript(m)
             | Error::Io(m)
-            | Error::Update(m) => m.clone(),
+            | Error::Update(m)
+            | Error::Api(m)
+            | Error::OutcomeUnknown(m) => m.clone(),
             Error::LoginRequired => trs!("error.login_required").to_string(),
             Error::Cancelled => trs!("error.cancelled").to_string(),
         }
@@ -82,6 +93,8 @@ impl Error {
             Error::JavaScript(_) => "JavaScript",
             Error::Io(_) => "Io",
             Error::Update(_) => "Update",
+            Error::Api(_) => "Api",
+            Error::OutcomeUnknown(_) => "OutcomeUnknown",
             Error::Cancelled => "Cancelled",
         }
     }

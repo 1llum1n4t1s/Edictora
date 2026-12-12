@@ -19,6 +19,11 @@
 //! - ツールの実行は 1 本の作業スレッドで 1 件ずつ行う（同じプロファイルの Chrome を同時に開かないため）。
 //!   受信はその間も続け、`notifications/cancelled` で実行中の呼び出しを中断できる（Chrome は正常終了させる）。
 //! - 標準出力には JSON-RPC のメッセージ以外を書かない（ログはファイル、Chrome の出力は捨てている）。
+//! - `edictora_api_*`（Chrome Web Store API）の 10 ツールも、同じく `CliApp::run` に `api <action>` の引数を渡す薄い皮。
+//!   Chrome は開かず、認証は環境変数 `CWS_*`（クライアント側が MCP サーバーの env に設定する）。環境変数は `main` が読んで
+//!   `serve` へ [`CwsApiSetup`] で渡す。書き込み系 6 つは `confirm: true` が無ければ CLI を呼ぶ前に誤りにする
+//!   （rollback の `validateOnly: true` だけは検証のみなので `confirm` が要らない）。
+//!   値は必ず `--opt=value` の 1 引数で渡し、`reason` に `--yes` が入っていてもオプションとして解釈されないようにする。
 //! - 実行中ロック（`edictora-running.lock`）は、`main` がサーバーの生存期間中ずっと共有で持つ（呼び出しの中の
 //!   `CliApp::run` も同じファイルを共有で開き直すが、共有同士なので両立する）。Velopack の `Update.exe apply` は
 //!   インストール先から動いている他のプロセスを強制終了するので、待機中でも止められるとクライアントの
@@ -36,6 +41,7 @@ use crate::app_paths::AppPaths;
 use crate::cancel::CancelToken;
 use crate::cli::{BrowserOpener, CliApp, exit_codes};
 use crate::config;
+use crate::cws_api::CwsApiSetup;
 use crate::logging::{LogLevel, log, log_error_detail, redact, redact_account};
 
 /// 対応するプロトコルの版（新しい順）。クライアントの要求が含まれていればそれを、無ければ先頭を返す
@@ -54,7 +60,10 @@ To view or fix store listings, first call edictora_list_items to check the items
 then use edictora_push (confirm: true saves as draft) and edictora_submit (confirm: true submits for review, one item at a time). \
 Ask the user before writing or submitting for review. If the dashboard sign-in has expired, Edictora opens a visible Chrome window for the user to sign in and waits for it (up to 10 minutes) before continuing, so tell the user to expect that window; if the wait fails, ask the user to run `edictora login` in a terminal. \
 When something fails, investigate with the error message in the result (it includes the covering element and the viewport size) \
-and the failure page snapshots (text files listing roles, names, values, states and rectangles of the visible elements; %LOCALAPPDATA%\\Edictora.Data\\diagnostics).";
+and the failure page snapshots (text files listing roles, names, values, states and rectangles of the visible elements; %LOCALAPPDATA%\\Edictora.Data\\diagnostics). \
+The edictora_api_* tools use the Chrome Web Store API (v2) instead of the dashboard: they never open Chrome, never read the config file, and authenticate with the environment variables CWS_CLIENT_ID, CWS_CLIENT_SECRET, CWS_REFRESH_TOKEN and CWS_PUBLISHER_ID (set them in the env of this MCP server on the client side, for example in Toolport; a missing variable is reported by name only). \
+They upload extension packages (ZIP), publish a draft for review (edictora_api_publish submits the uploaded draft for review), check status, cancel a pending submission, set the staged rollout percentage, roll back, and read reviews, the rating summary and metrics. They cannot read or write store listings (use edictora_diff and edictora_push). \
+Write tools need confirm: true; ask the user first. If a write tool returns exit code 6 (outcome unknown), the request may still be in flight, so wait a while, then run edictora_api_status before retrying and do not re-upload.";
 
 /// 案内（英語のみ）
 fn instructions() -> &'static str {
@@ -158,7 +167,7 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
     );
 
-    vec![
+    let mut tools = vec![
         tool(
             "edictora_list_items",
             "Edictora: list target items",
@@ -205,6 +214,332 @@ pub fn tool_definitions() -> Vec<Value> {
             &["item", "confirm"],
             false,
         ),
+    ];
+    // 掲載情報（ダッシュボード）の 5 ツールの後ろに、Chrome Web Store API の 10 ツールを並べる
+    tools.extend(api_tool_definitions());
+    tools
+}
+
+/// API ツールの引数 1 つのスキーマ
+fn api_property(map: &mut Map<String, Value>, name: &str, schema: Value) {
+    map.insert(name.to_string(), schema);
+}
+
+/// API ツールに共通の `item`
+fn api_item_property(map: &mut Map<String, Value>) {
+    api_property(
+        map,
+        "item",
+        json!({
+            "type": "string",
+            "description": "The extension item ID (32 lowercase letters a-p). Exactly one item"
+        }),
+    );
+}
+
+/// 書き込みの API ツールに共通の `confirm`
+fn api_confirm_property(map: &mut Map<String, Value>, what: &str) {
+    api_property(
+        map,
+        "confirm",
+        json!({
+            "type": "boolean",
+            "description": format!("Must be true to {what} (the CLI's --yes). Set it to true only after the user approves")
+        }),
+    );
+}
+
+/// publish と upload_and_publish に共通の、公開の指定
+fn api_publish_properties(map: &mut Map<String, Value>) {
+    api_property(
+        map,
+        "staged",
+        json!({
+            "type": "boolean",
+            "description": "If true, stage the item for manual publishing after approval (STAGED_PUBLISH) instead of publishing right after approval. Default false"
+        }),
+    );
+    api_property(
+        map,
+        "deployPercentage",
+        json!({
+            "type": "integer", "minimum": 0, "maximum": 100,
+            "description": "Initial deploy percentage for a staged rollout (0-100)"
+        }),
+    );
+    api_property(
+        map,
+        "skipReview",
+        json!({
+            "type": "boolean",
+            "description": "Attempt to skip review if the extension qualifies. Default false"
+        }),
+    );
+    api_property(
+        map,
+        "blockOnWarnings",
+        json!({
+            "type": "boolean",
+            "description": "If true, the publish is blocked when the submission has warnings. Default false"
+        }),
+    );
+}
+
+/// ZIP のパス（絶対パスだけ）
+fn api_zip_property(map: &mut Map<String, Value>) {
+    api_property(
+        map,
+        "zipPath",
+        json!({
+            "type": "string",
+            "description": "Absolute path to the extension package (ZIP file, at most 2 GiB, starting with PK)"
+        }),
+    );
+}
+
+/// Chrome Web Store API の 10 ツール（読み取り 4・書き込み 6）。
+/// 説明は ASCII の英語で、「Chrome Web Store API」「package」「publish」などの検索語を入れる
+fn api_tool_definitions() -> Vec<Value> {
+    let mut status = Map::new();
+    api_item_property(&mut status);
+
+    let mut upload = Map::new();
+    api_item_property(&mut upload);
+    api_zip_property(&mut upload);
+    api_confirm_property(&mut upload, "upload the package");
+
+    let mut publish = Map::new();
+    api_item_property(&mut publish);
+    api_publish_properties(&mut publish);
+    api_confirm_property(&mut publish, "submit the draft for review");
+
+    let mut upload_and_publish = Map::new();
+    api_item_property(&mut upload_and_publish);
+    api_zip_property(&mut upload_and_publish);
+    api_publish_properties(&mut upload_and_publish);
+    api_property(
+        &mut upload_and_publish,
+        "preflight",
+        json!({
+            "type": "boolean",
+            "description": "Check that the item exists before uploading (default true). Set false to skip the check"
+        }),
+    );
+    api_confirm_property(
+        &mut upload_and_publish,
+        "upload the package and submit it for review",
+    );
+
+    let mut cancel = Map::new();
+    api_item_property(&mut cancel);
+    api_confirm_property(&mut cancel, "cancel the pending submission");
+
+    let mut percent = Map::new();
+    api_item_property(&mut percent);
+    api_property(
+        &mut percent,
+        "percent",
+        json!({
+            "type": "integer", "minimum": 0, "maximum": 100,
+            "description": "The new deploy percentage (0-100). Must be larger than the current target percentage"
+        }),
+    );
+    api_confirm_property(&mut percent, "change the deploy percentage");
+
+    let mut rollback = Map::new();
+    api_item_property(&mut rollback);
+    api_property(
+        &mut rollback,
+        "newVersion",
+        json!({
+            "type": "string",
+            "description": "New version number for the re-published package (1 to 4 dot-separated integers). Must be higher than the currently published version"
+        }),
+    );
+    api_property(
+        &mut rollback,
+        "reason",
+        json!({
+            "type": "string",
+            "description": "Reason for the rollback (recorded for auditing and shown in the Developer Dashboard)"
+        }),
+    );
+    api_property(
+        &mut rollback,
+        "targetVersion",
+        json!({
+            "type": "string",
+            "description": "Previously published version to roll back to. Defaults to the last published version"
+        }),
+    );
+    api_property(
+        &mut rollback,
+        "validateOnly",
+        json!({
+            "type": "boolean",
+            "description": "If true, only validate (dry run) without rolling back; confirm is not needed. Run this first"
+        }),
+    );
+    api_confirm_property(
+        &mut rollback,
+        "perform a real rollback (not needed with validateOnly: true)",
+    );
+
+    let mut reviews = Map::new();
+    api_item_property(&mut reviews);
+    api_property(
+        &mut reviews,
+        "pageSize",
+        json!({ "type": "integer", "minimum": 1, "maximum": 200, "description": "Maximum reviews to return (1-200)" }),
+    );
+    api_property(
+        &mut reviews,
+        "pageToken",
+        json!({ "type": "string", "description": "nextPageToken from a previous call. Keep all other parameters identical when paginating" }),
+    );
+    api_property(
+        &mut reviews,
+        "orderBy",
+        json!({ "type": "string", "description": "Comma-separated sort fields: 'rating' (asc by default, or 'rating desc') and 'create_time desc'. Example: 'create_time desc'" }),
+    );
+    api_property(
+        &mut reviews,
+        "filter",
+        json!({ "type": "string", "description": "Filter expression. Only rating equality is supported, e.g. 'rating = 1'" }),
+    );
+
+    let mut rating = Map::new();
+    api_item_property(&mut rating);
+
+    let mut metrics = Map::new();
+    api_item_property(&mut metrics);
+    api_property(
+        &mut metrics,
+        "metrics",
+        json!({
+            "type": "array", "minItems": 1,
+            "items": { "type": "string", "enum": crate::cws_api::query::METRICS },
+            "description": "Metrics to query: installs, installs-7d, uninstalls, users (daily active), users-7d, impressions, page-views"
+        }),
+    );
+    api_property(
+        &mut metrics,
+        "dimension",
+        json!({
+            "type": "string", "enum": crate::cws_api::query::DIMENSIONS,
+            "description": "Optional single dimension to slice by (the API allows at most one)"
+        }),
+    );
+    api_property(
+        &mut metrics,
+        "firstDate",
+        json!({ "type": "string", "description": "First date (inclusive), YYYY-MM-DD. Omit for no lower bound" }),
+    );
+    api_property(
+        &mut metrics,
+        "lastDate",
+        json!({ "type": "string", "description": "Last date (inclusive), YYYY-MM-DD. Omit for no upper bound" }),
+    );
+    api_property(
+        &mut metrics,
+        "pageSize",
+        json!({ "type": "integer", "minimum": 1, "maximum": 1000, "description": "Maximum rows to return (1-1000)" }),
+    );
+    api_property(
+        &mut metrics,
+        "pageToken",
+        json!({ "type": "string", "description": "nextPageToken from a previous call. Keep all other parameters identical when paginating" }),
+    );
+
+    vec![
+        tool(
+            "edictora_api_status",
+            "Edictora API: item status",
+            "Chrome Web Store API: fetches the current status of an extension item (published and submitted revision state, deploy percentage, version, takedown and warning flags, last upload state) with a short summary. \
+             Read-only; does not open Chrome. Needs the CWS_* environment variables. Use it to check the result before retrying after exit code 6.",
+            status,
+            &["item"],
+            true,
+        ),
+        tool(
+            "edictora_api_upload",
+            "Edictora API: upload a package",
+            "Chrome Web Store API: uploads an extension package (ZIP) as the draft of an existing item. Success is reported only when the upload completion is confirmed; a package still processing or an unknown outcome returns exit code 6 \
+             (do not re-upload; the request may still be in flight, so wait a while and then check edictora_api_status). A server error (5xx) is also treated as an unknown outcome. New items cannot be created through the API. Does not publish (use edictora_api_publish). item, zipPath and confirm: true are required.",
+            upload,
+            &["item", "zipPath", "confirm"],
+            false,
+        ),
+        tool(
+            "edictora_api_publish",
+            "Edictora API: publish the draft",
+            "Chrome Web Store API: publish the uploaded draft of an item, which submits it for review (immediate publish after approval, or staged publish with staged: true; optional initial deployPercentage, skipReview, blockOnWarnings). \
+             item and confirm: true are required. Ask the user first.",
+            publish,
+            &["item", "confirm"],
+            false,
+        ),
+        tool(
+            "edictora_api_upload_and_publish",
+            "Edictora API: upload a package and publish",
+            "Chrome Web Store API: one-shot release: optional preflight check that the item exists, upload the package (ZIP), verify the upload completed, publish the draft for review, then read the status once (no polling). \
+             Stops without publishing if the upload failed or its completion is unconfirmed. If publish fails after the upload, the draft is already uploaded: do not re-upload; run edictora_api_publish alone (check edictora_api_status first if the outcome is unknown). \
+             item, zipPath and confirm: true are required. Ask the user first.",
+            upload_and_publish,
+            &["item", "zipPath", "confirm"],
+            false,
+        ),
+        tool(
+            "edictora_api_cancel_submission",
+            "Edictora API: cancel the pending submission",
+            "Chrome Web Store API: cancels the submission that is pending review. Use it only when the user wants it; otherwise wait for the review to finish. item and confirm: true are required.",
+            cancel,
+            &["item", "confirm"],
+            false,
+        ),
+        tool(
+            "edictora_api_deploy_percentage",
+            "Edictora API: set the rollout percentage",
+            "Chrome Web Store API: sets the deploy percentage of the published version for a staged rollout. The new value must be larger than the current target percentage, and the item needs 10,000 or more seven-day active users. \
+             item, percent and confirm: true are required.",
+            percent,
+            &["item", "percent", "confirm"],
+            false,
+        ),
+        tool(
+            "edictora_api_rollback",
+            "Edictora API: roll back the published version",
+            "Chrome Web Store API: rolls back the published package to a previously published version, re-published under a new higher version number. \
+             WARNING: a real rollback goes live to all users within about a minute without review, discards pending and staged submissions, and aborts a percentage rollout. \
+             Run it with validateOnly: true first (a dry run that needs no confirm), and do a real rollback only after the user approves with confirm: true. item, newVersion and reason are required.",
+            rollback,
+            &["item", "newVersion", "reason"],
+            false,
+        ),
+        tool(
+            "edictora_api_reviews",
+            "Edictora API: user reviews",
+            "Chrome Web Store API: fetches user reviews of an item (rating, comment, author, time) with pagination, sorting and a rating filter. Read-only.",
+            reviews,
+            &["item"],
+            true,
+        ),
+        tool(
+            "edictora_api_rating_summary",
+            "Edictora API: rating summary",
+            "Chrome Web Store API: fetches the rating summary of an item (average rating, rating counts per star, number of reviews with text). Read-only.",
+            rating,
+            &["item"],
+            true,
+        ),
+        tool(
+            "edictora_api_metrics",
+            "Edictora API: store metrics",
+            "Chrome Web Store API: queries store metrics of an item (installs, uninstalls, daily and 7-day users, impressions, page views) over an optional date range, optionally sliced by one dimension (os, country, language, app-version, install-source, UTM, and so on). Read-only. metrics (at least one) is required.",
+            metrics,
+            &["item", "metrics"],
+            true,
+        ),
     ]
 }
 
@@ -225,6 +560,9 @@ pub fn build_cli_args(
             return Err(ArgumentError("arguments must be an object".to_string()));
         }
     };
+    if let Some(action) = api_action_of(name) {
+        return build_api_cli_args(action, args).map(Some);
+    }
     let allowed: &[&str] = match name {
         "edictora_list_items" => &[],
         "edictora_diff" | "edictora_pull" => &["items", "locales", "only", "imageScope"],
@@ -334,6 +672,229 @@ pub fn build_cli_args(
     Ok(Some(cli))
 }
 
+/// API ツールの名前から CLI の action 名にする（API ツールでなければ None）
+fn api_action_of(tool_name: &str) -> Option<&'static str> {
+    Some(match tool_name {
+        "edictora_api_status" => "status",
+        "edictora_api_upload" => "upload",
+        "edictora_api_publish" => "publish",
+        "edictora_api_upload_and_publish" => "upload-and-publish",
+        "edictora_api_cancel_submission" => "cancel-submission",
+        "edictora_api_deploy_percentage" => "deploy-percentage",
+        "edictora_api_rollback" => "rollback",
+        "edictora_api_reviews" => "reviews",
+        "edictora_api_rating_summary" => "rating-summary",
+        "edictora_api_metrics" => "metrics",
+        _ => return None,
+    })
+}
+
+/// API ツールが受け付ける引数（`item` を含む。書き込み系は `confirm` も）
+fn api_allowed_arguments(action: &str) -> &'static [&'static str] {
+    match action {
+        "status" | "rating-summary" => &["item"],
+        "upload" => &["item", "zipPath", "confirm"],
+        "publish" => &[
+            "item",
+            "staged",
+            "deployPercentage",
+            "skipReview",
+            "blockOnWarnings",
+            "confirm",
+        ],
+        "upload-and-publish" => &[
+            "item",
+            "zipPath",
+            "staged",
+            "deployPercentage",
+            "skipReview",
+            "blockOnWarnings",
+            "preflight",
+            "confirm",
+        ],
+        "cancel-submission" => &["item", "confirm"],
+        "deploy-percentage" => &["item", "percent", "confirm"],
+        "rollback" => &[
+            "item",
+            "newVersion",
+            "reason",
+            "targetVersion",
+            "validateOnly",
+            "confirm",
+        ],
+        "reviews" => &["item", "pageSize", "pageToken", "orderBy", "filter"],
+        _ => &[
+            "item",
+            "metrics",
+            "dimension",
+            "firstDate",
+            "lastDate",
+            "pageSize",
+            "pageToken",
+        ],
+    }
+}
+
+/// API ツールの呼び出しを CLI の引数（`api <action> --item=... ...`）にする。
+/// 値は必ず `--opt=value` の 1 引数にする（値が `--yes` のような文字列でも、別のオプションとして解釈させない）。
+/// 値そのものの検査（範囲・形式・列挙）は CLI の引数の解釈が通信の前に行う。ここでは型と、
+/// 確認（`confirm`）・絶対パスのように MCP の入口で止めるものだけを検査する
+fn build_api_cli_args(
+    action: &str,
+    args: &Map<String, Value>,
+) -> std::result::Result<Vec<String>, ArgumentError> {
+    let allowed = api_allowed_arguments(action);
+    if let Some(unknown) = args.keys().find(|k| !allowed.contains(&k.as_str())) {
+        return Err(ArgumentError(format!(
+            "Argument {unknown} is not allowed (allowed: {}). Showing the browser, signing in, and choosing a profile are not available from this tool",
+            allowed.join(", ")
+        )));
+    }
+
+    let text = |key: &str| -> std::result::Result<Option<String>, ArgumentError> {
+        match args.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) => Ok(Some(s.clone())),
+            Some(_) => Err(ArgumentError(format!("{key} must be a string"))),
+        }
+    };
+    let flag = |key: &str| -> std::result::Result<bool, ArgumentError> {
+        match args.get(key) {
+            None | Some(Value::Null) => Ok(false),
+            Some(Value::Bool(b)) => Ok(*b),
+            Some(_) => Err(ArgumentError(format!("{key} must be true or false"))),
+        }
+    };
+    let integer = |key: &str| -> std::result::Result<Option<String>, ArgumentError> {
+        match args.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Number(n)) if n.is_u64() => Ok(Some(n.to_string())),
+            Some(_) => Err(ArgumentError(format!(
+                "{key} must be a non-negative integer"
+            ))),
+        }
+    };
+
+    let item = match args.get("item") {
+        Some(Value::String(s)) if !s.trim().is_empty() => valid_item(s)?,
+        _ => {
+            return Err(ArgumentError(
+                "Specify exactly one item ID in item".to_string(),
+            ));
+        }
+    };
+
+    // 確認: 書き込みは confirm: true が要る。rollback だけ validateOnly: true（検証のみ）なら要らない
+    let confirm = flag("confirm")?;
+    let validate_only = action == "rollback" && flag("validateOnly")?;
+    let writes = matches!(
+        action,
+        "upload"
+            | "publish"
+            | "upload-and-publish"
+            | "cancel-submission"
+            | "deploy-percentage"
+            | "rollback"
+    );
+    if writes && !confirm && !validate_only {
+        return Err(ArgumentError(if action == "rollback" {
+            "A real rollback requires confirm: true (set it only after the user approves). Use validateOnly: true for a dry run, which needs no confirm".to_string()
+        } else {
+            "This tool changes Chrome Web Store data and requires confirm: true (set it only after the user approves)".to_string()
+        }));
+    }
+
+    let mut cli: Vec<String> = vec!["api".into(), action.into(), format!("--item={item}")];
+    // 値のあるオプションを足す（未指定は足さない）
+    let push_value = |cli: &mut Vec<String>, option: &str, value: Option<String>| {
+        if let Some(v) = value {
+            cli.push(format!("{option}={v}"));
+        }
+    };
+
+    if matches!(action, "upload" | "upload-and-publish") {
+        let Some(zip) = text("zipPath")? else {
+            return Err(ArgumentError(
+                "zipPath is required (an absolute path)".to_string(),
+            ));
+        };
+        if !std::path::Path::new(&zip).is_absolute() {
+            return Err(ArgumentError(
+                "zipPath must be an absolute path".to_string(),
+            ));
+        }
+        push_value(&mut cli, "--zip", Some(zip));
+    }
+    if matches!(action, "publish" | "upload-and-publish") {
+        if flag("staged")? {
+            cli.push("--staged".into());
+        }
+        push_value(
+            &mut cli,
+            "--deploy-percentage",
+            integer("deployPercentage")?,
+        );
+        if flag("skipReview")? {
+            cli.push("--skip-review".into());
+        }
+        if flag("blockOnWarnings")? {
+            cli.push("--block-on-warnings".into());
+        }
+    }
+    if action == "upload-and-publish" && matches!(args.get("preflight"), Some(Value::Bool(false))) {
+        cli.push("--no-preflight".into());
+    } else if action == "upload-and-publish" {
+        // preflight は真偽値だけ（型の誤りは黙って通さない）
+        flag("preflight")?;
+    }
+    if action == "deploy-percentage" {
+        push_value(&mut cli, "--percent", integer("percent")?);
+    }
+    if action == "rollback" {
+        push_value(&mut cli, "--new-version", text("newVersion")?);
+        push_value(&mut cli, "--reason", text("reason")?);
+        push_value(&mut cli, "--target-version", text("targetVersion")?);
+        if validate_only {
+            cli.push("--validate-only".into());
+        }
+    }
+    if action == "reviews" {
+        push_value(&mut cli, "--page-size", integer("pageSize")?);
+        push_value(&mut cli, "--page-token", text("pageToken")?);
+        push_value(&mut cli, "--order-by", text("orderBy")?);
+        push_value(&mut cli, "--filter", text("filter")?);
+    }
+    if action == "metrics" {
+        match args.get("metrics") {
+            Some(Value::Array(list)) if !list.is_empty() => {
+                for m in list {
+                    let Some(m) = m.as_str() else {
+                        return Err(ArgumentError(
+                            "metrics must be an array of strings".to_string(),
+                        ));
+                    };
+                    cli.push(format!("--metric={m}"));
+                }
+            }
+            _ => {
+                return Err(ArgumentError(
+                    "metrics must be a non-empty array of metric names".to_string(),
+                ));
+            }
+        }
+        push_value(&mut cli, "--dimension", text("dimension")?);
+        push_value(&mut cli, "--first-date", text("firstDate")?);
+        push_value(&mut cli, "--last-date", text("lastDate")?);
+        push_value(&mut cli, "--page-size", integer("pageSize")?);
+        push_value(&mut cli, "--page-token", text("pageToken")?);
+    }
+    // 確認済みの書き込み（検証のみの rollback には付けない）
+    if writes && confirm && !validate_only {
+        cli.push("--yes".into());
+    }
+    Ok(cli)
+}
+
 /// アイテム ID の形式を CLI に渡す前に確かめる。
 /// 値として `--yes` や `--show-browser` を渡されても、CLI のオプションとして解釈される余地を残さないため
 /// （CLI 側も形式を検査するが、ここでは MCP の入口で先に止め、理由をはっきり返す）
@@ -366,11 +927,16 @@ fn exit_code_meaning(code: i32) -> &'static str {
     match code {
         exit_codes::SUCCESS => "success",
         exit_codes::DIFFERENCES => "differences found (not a failure)",
-        exit_codes::USAGE => "invalid arguments or config (Chrome was not opened)",
+        exit_codes::USAGE => {
+            "invalid arguments, config or environment variables (Chrome was not opened and nothing was sent)"
+        }
         exit_codes::BLOCKED => {
             "write aborted (pending review, state could not be determined, etc. The stopped target was not written; items processed earlier in this run may already be saved, so check Result and Progress)"
         }
         exit_codes::LOGIN_REQUIRED => "sign-in required",
+        exit_codes::OUTCOME_UNKNOWN => {
+            "Outcome unknown or partially applied: the request may still be in flight (after a cancel, a timeout or a server error), so wait a while, then run edictora_api_status before retrying; do not re-upload"
+        }
         exit_codes::CANCELLED => "cancelled",
         _ => "failure",
     }
@@ -531,6 +1097,7 @@ fn summarize_locale(locale: &config::LocaleConfig) -> String {
 fn run_tool(
     paths: &AppPaths,
     opener: &BrowserOpener<'_>,
+    cws_api: &CwsApiSetup,
     name: &str,
     cli_args: Option<Vec<String>>,
     cancel: &CancelToken,
@@ -544,7 +1111,9 @@ fn run_tool(
     );
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let code = CliApp::new(&mut out, &mut err, paths.clone(), opener).run(&cli_args, cancel);
+    let code = CliApp::new(&mut out, &mut err, paths.clone(), opener)
+        .with_cws_api(cws_api)
+        .run(&cli_args, cancel);
     tool_result_from_cli(
         code,
         &String::from_utf8_lossy(&out),
@@ -565,6 +1134,7 @@ struct Job {
 fn execute_job(
     paths: &AppPaths,
     opener: &BrowserOpener<'_>,
+    cws_api: &CwsApiSetup,
     name: &str,
     cli_args: Option<Vec<String>>,
     cancel: &CancelToken,
@@ -575,7 +1145,7 @@ fn execute_job(
     // 想定外の panic で作業スレッドが止まると、以後の呼び出しに応答が返らず、
     // クライアントが上限まで待ち続ける。panic はその呼び出しの失敗として返し、次の呼び出しを受ける
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_tool(paths, opener, name, cli_args, cancel)
+        run_tool(paths, opener, cws_api, name, cli_args, cancel)
     }))
     .unwrap_or_else(|payload| {
         // 案内先のログに原因が残るよう、panic の内容も書く（アカウント情報は伏せる。write_line が publisherId も伏せる）
@@ -656,6 +1226,7 @@ pub fn serve<R: BufRead, W: Write + Send>(
     ) -> crate::Result<crate::dashboard::browser::DashboardBrowser>
              + Sync
      ),
+    cws_api: &CwsApiSetup,
 ) {
     let writer = Mutex::new(output);
     // 実行待ち・実行中の呼び出しの中断の合図（id → 合図）。完了したら作業スレッドが消す
@@ -676,7 +1247,7 @@ pub fn serve<R: BufRead, W: Write + Send>(
             } in rx
             {
                 // 順序は契約: 結果の計算 → 実行中の表から削除 → 応答の送信
-                let result = execute_job(paths_ref, opener, &name, cli_args, &cancel);
+                let result = execute_job(paths_ref, opener, cws_api, &name, cli_args, &cancel);
                 worker_running
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())

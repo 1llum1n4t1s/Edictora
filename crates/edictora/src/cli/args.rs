@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use super::api_args::{self, ApiCommand, ApiParse};
 use crate::config::{is_valid_item_id, is_valid_locale_code, normalize_locale_code};
 use crate::error::{Error, Result};
 use crate::images::ImageScope;
@@ -70,6 +71,8 @@ pub enum CliCommandKind {
     Submit,
     /// 自動更新を手動で行う（Velopack でインストールされたときだけ。Chrome も設定も使わない）
     Update,
+    /// Chrome Web Store API（Chrome を開かない。`api <action> --item <id>`）
+    Api,
 }
 
 impl CliCommandKind {
@@ -84,6 +87,7 @@ impl CliCommandKind {
             CliCommandKind::Push => "push",
             CliCommandKind::Submit => "submit",
             CliCommandKind::Update => "update",
+            CliCommandKind::Api => "api",
         }
     }
 
@@ -121,7 +125,10 @@ impl CliCommandKind {
                 "--show-browser",
             ],
             // update はオプションを取らない（配信元の差し替えは検証用の環境変数だけ）
-            CliCommandKind::Help | CliCommandKind::Version | CliCommandKind::Update => &[],
+            CliCommandKind::Help
+            | CliCommandKind::Version
+            | CliCommandKind::Update
+            | CliCommandKind::Api => &[],
         }
     }
 }
@@ -156,6 +163,8 @@ pub struct CliCommand {
     pub yes: bool,
     pub login_wait: Option<Duration>,
     pub show_browser: bool,
+    /// `api` の解釈結果（kind が Api のときだけ Some）
+    pub api: Option<ApiCommand>,
 }
 
 impl CliCommand {
@@ -172,6 +181,7 @@ impl CliCommand {
             yes: false,
             login_wait: None,
             show_browser: false,
+            api: None,
         }
     }
 }
@@ -182,6 +192,19 @@ impl CliCommand {
 /// （使えないオプション → 値の有無・空 → 重複 → 値の妥当性）→ submit の組み合わせ
 pub fn parse<S: AsRef<str>>(args: &[S]) -> Result<CliCommand> {
     let args: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
+    // `api` は Chrome も設定も使わない別の文法。help・version の探し方も独自（値の位置を飛ばす）なので、先に委譲する
+    if args.first().is_some_and(|a| a.eq_ignore_ascii_case("api")) {
+        return match api_args::parse(&args[1..])? {
+            ApiParse::Help => Ok(CliCommand::of(CliCommandKind::Help)),
+            ApiParse::Version => Ok(CliCommand::of(CliCommandKind::Version)),
+            ApiParse::Command(api) => {
+                let mut cmd = CliCommand::of(CliCommandKind::Api);
+                cmd.yes = api.yes;
+                cmd.api = Some(api);
+                Ok(cmd)
+            }
+        };
+    }
     if args
         .iter()
         .any(|a| matches!(*a, "--help" | "-h" | "/?" | "help"))

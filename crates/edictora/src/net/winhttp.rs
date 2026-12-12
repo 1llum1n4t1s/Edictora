@@ -1,7 +1,8 @@
 //! WinHTTP を FFI で直接使う、最小限の HTTP クライアント（HTTP/TLS crate は使わない。AGENTS.md の規約）。
 //!
-//! 自動更新のフィード取得・パッケージのダウンロード（`update`）が使う。要求は GET だけ
-//! （本文を送る要求は持たない）。守る性質:
+//! 自動更新のフィード取得・パッケージのダウンロード（`update`）、掲載画像の原本の取得（`images::fetch`）、
+//! Chrome Web Store API（`cws_api`）が使う。要求は GET と、メモリ上の本文を 1 回で送る POST だけ
+//! （ストリーミング・分割送信・PUT などは持たない）。守る性質:
 //! - 平文（http）は 127.0.0.1 だけに限る（テスト用の偽サーバー向け）。本番の接続先は各利用側の固定値。
 //! - リダイレクトは無効にする（Authorization などのヘッダーを別のホストへ運ばない・配信元を勝手に変えない）。
 //!   3xx はそのままステータスとして返し、利用側が失敗として扱う。
@@ -12,7 +13,11 @@
 //!   （何秒待ったと伝えるかは利用側が決める）。
 //!   抜けた後のワーカーは、読み取りの合間に中止の合図を見て止まるか、WinHTTP 側のタイムアウトで自然に終わる
 //!   （プロセス終了でも止まる）。
-//! - ヘッダー（秘密を含みうる）は、エラー文・ログ・Debug 表示に出さない。そのため [`HttpRequest`] は Debug を導出しない。
+//! - ヘッダー（秘密を含みうる）と要求の本文（OAuth の client_secret・refresh_token を運ぶ）は、エラー文・ログ・Debug 表示に出さない。
+//!   そのため [`HttpRequest`] は Debug を導出しない。
+//! - POST の本文は `Content-Type` などのヘッダーを呼び出し側が渡す。本文が空の POST にも `Content-Length: 0` が付くこと
+//!   （偽サーバーのテストで確認済み）。POST の通信失敗・期限切れ・中断は、サーバーが処理した後かもしれないので、
+//!   呼び出し側が「結果不明」として扱う。
 //! - エラー文は「{service} への通信で…」の形にし、どの相手との通信かを利用者に示す（service は呼び出し側が渡す）。
 
 use std::path::PathBuf;
@@ -36,10 +41,33 @@ pub struct HttpTarget {
     pub path: String,
 }
 
-/// GET 要求 1 回分（フィード・パッケージの取得）。ヘッダーに秘密を含みうるので Debug は導出しない
+/// 要求の種類
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HttpMethod {
+    /// 取得（本文は送れない）
+    Get,
+    /// 本文をメモリから 1 回で送る
+    Post,
+}
+
+impl HttpMethod {
+    fn verb(self) -> &'static str {
+        match self {
+            HttpMethod::Get => "GET",
+            HttpMethod::Post => "POST",
+        }
+    }
+}
+
+/// 要求 1 回分（フィード・パッケージ・画像の取得、API の GET / POST）。
+/// ヘッダーと本文に秘密を含みうるので Debug は導出しない
 pub struct HttpRequest {
+    /// 要求の種類
+    pub method: HttpMethod,
     /// 接続先
     pub target: HttpTarget,
+    /// 送る本文（POST のときだけ。GET では空でなければならない。`u32::MAX` バイトまで）
+    pub body: Vec<u8>,
     /// 追加ヘッダー（`名前: 値`）。CR・LF・NUL を含めてはならない
     pub headers: Vec<String>,
     /// 名前解決・接続・送信・受信それぞれのタイムアウト（WinHTTP の操作ごと）
@@ -162,6 +190,13 @@ fn validate(request: &HttpRequest) -> Result<(), String> {
     }
     if request.timeout.is_zero() || request.total_timeout.is_zero() {
         return Err(crate::trs!("net.the_timeout_is_0").to_string());
+    }
+    // 本文は GET には付けられない。WinHTTP の本文の長さは 32 ビット
+    if request.method == HttpMethod::Get && !request.body.is_empty() {
+        return Err(crate::trs!("net.a_get_request_cannot_have_a_body").to_string());
+    }
+    if u32::try_from(request.body.len()).is_err() {
+        return Err(crate::trs!("net.the_request_body_is_too_large").to_string());
     }
     Ok(())
 }
@@ -356,7 +391,7 @@ mod sys {
                 "WinHttpConnect",
             )?;
 
-            let verb = wide("GET");
+            let verb = wide(request.method.verb());
             let path = wide(&target.path);
             let flags = if target.secure {
                 WINHTTP_FLAG_SECURE
@@ -396,9 +431,23 @@ mod sys {
             } else {
                 (headers.as_ptr(), NUL_TERMINATED)
             };
-            // GET なので送る本文は無い
+            // 本文は 1 回で送る（長さは validate で u32 に収まると確かめ済み）。GET と空の POST は本文なし
+            let body_len = request.body.len() as u32;
+            let body_ptr: *const c_void = if request.body.is_empty() {
+                null()
+            } else {
+                request.body.as_ptr().cast()
+            };
             ok(
-                WinHttpSendRequest(req.0, headers_ptr, headers_len, null(), 0, 0, 0),
+                WinHttpSendRequest(
+                    req.0,
+                    headers_ptr,
+                    headers_len,
+                    body_ptr,
+                    body_len,
+                    body_len,
+                    0,
+                ),
                 service,
                 "WinHttpSendRequest",
             )?;

@@ -14,7 +14,7 @@ use std::time::Duration;
 use crate::cancel::CancelToken;
 use crate::error::{Error, Result};
 use crate::images::{ImageSlot, digest_for_slot};
-use crate::net::winhttp::{self, HttpError, HttpRequest, HttpTarget, ResponseSink};
+use crate::net::winhttp::{self, HttpError, HttpMethod, HttpRequest, HttpTarget, ResponseSink};
 use crate::util::parse_absolute_url;
 use crate::{tr, trs};
 
@@ -36,6 +36,8 @@ impl ImageFetcher for WinHttpImageFetcher {
     fn pixel_digest_of(&self, src: &str, slot: ImageSlot, cancel: &CancelToken) -> Result<String> {
         let target = original_target(src)?;
         let request = HttpRequest {
+            method: HttpMethod::Get,
+            body: Vec::new(),
             target,
             headers: Vec::new(),
             timeout: Duration::from_secs(30),

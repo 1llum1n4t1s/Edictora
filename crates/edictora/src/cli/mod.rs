@@ -4,6 +4,8 @@
 //! 画面へ出す文字列にも publisherId が混ざらないよう、エラーは `logging::redact` を通して出す。
 //! 進捗は標準エラー、結果は標準出力へ出す（スクリプトから扱いやすくする）。
 
+pub mod api;
+pub mod api_args;
 pub mod args;
 pub mod diff_formatter;
 pub mod relogin;
@@ -16,6 +18,7 @@ use std::time::Duration;
 use crate::app_paths::AppPaths;
 use crate::cancel::CancelToken;
 use crate::config::{self, EdictoraConfig};
+use crate::cws_api::CwsApiSetup;
 use crate::dashboard::browser::{DashboardBrowser, DashboardBrowserOptions};
 use crate::error::{Error, Result};
 use crate::images::fetch::WinHttpImageFetcher;
@@ -44,6 +47,8 @@ pub mod exit_codes {
     pub const DIFFERENCES: i32 = 3;
     pub const BLOCKED: i32 = 4;
     pub const LOGIN_REQUIRED: i32 = 5;
+    /// 結果不明・一部だけ反映されたかもしれない（`api` の書き込み。再実行の前に `api status` で確かめる）
+    pub const OUTCOME_UNKNOWN: i32 = 6;
     pub const CANCELLED: i32 = 130;
 }
 
@@ -100,6 +105,8 @@ pub struct CliApp<'a> {
     update_runner: &'a UpdateRunner<'a>,
     /// 環境変数 EDICTORA_UPDATE_URL の生の値（main が読んで渡す。None なら本番の配信元）
     update_source_override: Option<String>,
+    /// `api` で使う接続先と環境変数の値（main が作って渡す。None なら API は使えない）
+    cws_api: Option<&'a CwsApiSetup>,
 }
 
 impl<'a> CliApp<'a> {
@@ -118,6 +125,7 @@ impl<'a> CliApp<'a> {
             show_browser: false,
             update_runner: &refuse_update,
             update_source_override: None,
+            cws_api: None,
         }
     }
 
@@ -130,6 +138,13 @@ impl<'a> CliApp<'a> {
     ) -> CliApp<'a> {
         self.update_runner = runner;
         self.update_source_override = source_override;
+        self
+    }
+
+    /// `api` で使う接続先と環境変数の値を渡す。環境変数を読むのは main だけにし、テストでは loopback の接続先と
+    /// 偽の値を差し込む。渡さない（既定）と API の action は「この環境では使えない」で失敗し、通信しない
+    pub fn with_cws_api(mut self, setup: &'a CwsApiSetup) -> CliApp<'a> {
+        self.cws_api = Some(setup);
         self
     }
 
@@ -177,6 +192,8 @@ impl<'a> CliApp<'a> {
             }
             // 更新は設定を読まない（設定が壊れていても更新できるように）。Chrome も開かない
             CliCommandKind::Update => return self.update(cancel),
+            // API も設定を読まず Chrome を開かない（設定が壊れていても使える）
+            CliCommandKind::Api => return self.run_api(&command, cancel),
             _ => {}
         }
 
@@ -269,9 +286,10 @@ impl<'a> CliApp<'a> {
             CliCommandKind::Push if command.yes => self.push(&config, &targets, cancel),
             CliCommandKind::Push => self.diff(&config, &targets, cancel, true),
             CliCommandKind::Submit => self.submit(&config, &targets[0], cancel),
-            CliCommandKind::Help | CliCommandKind::Version | CliCommandKind::Update => {
-                Ok(exit_codes::USAGE)
-            }
+            CliCommandKind::Help
+            | CliCommandKind::Version
+            | CliCommandKind::Update
+            | CliCommandKind::Api => Ok(exit_codes::USAGE),
         };
         match result {
             Ok(code) => code,

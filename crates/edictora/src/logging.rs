@@ -112,7 +112,13 @@ pub fn redact(text: &str) -> String {
     static RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?i)(?P<prefix>devconsole/)[^/\s?#"'<>]+"#).expect("固定の正規表現")
     });
-    RE.replace_all(text, "${prefix}<publisher>").into_owned()
+    // Chrome Web Store API の URL（`.../v2/publishers/<publisherId>/items/...`）にも publisherId が入る
+    static API: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)(?P<prefix>publishers/)[^/\s?#"'<>]+"#).expect("固定の正規表現")
+    });
+    let dashboard = RE.replace_all(text, "${prefix}<publisher>");
+    API.replace_all(&dashboard, "${prefix}<publisher>")
+        .into_owned()
 }
 
 /// 診断用スナップショットの保存前の伏せ字。

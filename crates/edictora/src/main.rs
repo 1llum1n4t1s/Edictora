@@ -6,12 +6,15 @@
 //! - 保存先は環境（`%LOCALAPPDATA%` / `%APPDATA%`、検証用の `EDICTORA_LOCAL_ROOT` / `EDICTORA_ROAMING_ROOT`）から決める
 //! - `edictora mcp` は実行中ロックをプロセスの終了まで共有で持つ（待機中の MCP も更新の適用で強制終了させない）
 //! - 1 回目の Ctrl+C は中断要求として扱い、Chrome を正常終了させてから終了コード 130 で抜ける
+//! - `edictora api` と MCP の `edictora_api_*` の認証は環境変数 `CWS_*` から読み、`CwsApiSetup` として CliApp・MCP へ値で渡す
+//!   （環境変数を読むのは main だけ。接続先は本番の固定値で、環境変数では変えられない）
 //! - `update` の配信元の差し替え（検証用）は環境変数 `EDICTORA_UPDATE_URL` から読み、CliApp へ値で渡す
 //! - Rust の標準出力はコンソールへ UTF-16 で書くので、日本語は文字化けしない
 
 use edictora::app_paths::AppPaths;
 use edictora::cancel::{CancelToken, install_ctrl_c_handler};
 use edictora::cli::{CliApp, open_real_browser, run_real_update};
+use edictora::cws_api::CwsApiSetup;
 use edictora::install::{self, hooks};
 use edictora::logging::{self, LogLevel, log};
 use edictora::mcp;
@@ -96,9 +99,11 @@ fn main() {
             }
         };
         log("MCP サーバーを開始します", LogLevel::Info);
+        // 環境変数 CWS_*（API ツールの認証）は、ここで 1 回だけ読んで渡す（ライブラリの中では読まない）
+        let cws_api = CwsApiSetup::from_process_environment();
         let stdin = std::io::stdin().lock();
         let stdout = std::io::stdout();
-        mcp::serve(stdin, stdout, paths, &open_real_browser);
+        mcp::serve(stdin, stdout, paths, &open_real_browser, &cws_api);
         log("MCP サーバーを終了します", LogLevel::Info);
         logging::shutdown();
         std::process::exit(0);
@@ -106,13 +111,16 @@ fn main() {
 
     let cancel = CancelToken::new();
     install_ctrl_c_handler(&cancel);
+    // 環境変数 CWS_*（`edictora api` の認証）を読むのはここだけ
+    let cws_api = CwsApiSetup::from_process_environment();
 
     logging::init(&paths.log_directory());
     let mut stdout = std::io::stdout();
     let mut stderr = std::io::stderr();
     let code = {
         let mut app = CliApp::new(&mut stdout, &mut stderr, paths, &open_real_browser)
-            .with_update(&run_real_update, std::env::var(SOURCE_URL_ENV).ok());
+            .with_update(&run_real_update, std::env::var(SOURCE_URL_ENV).ok())
+            .with_cws_api(&cws_api);
         app.run(&args, &cancel)
     };
     logging::shutdown();
