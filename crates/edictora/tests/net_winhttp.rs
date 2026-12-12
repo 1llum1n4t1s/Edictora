@@ -423,6 +423,75 @@ fn 本文が空の応答は空の本文で返す() {
     assert_eq!((r.status, r.body, r.received_bytes), (200, Vec::new(), 0));
 }
 
+/// 1 回の読み取りでは受けきれない大きさの本文（WinHTTP は数回に分けて渡し、ファイルへは 256 KiB ずつ書く）
+fn large_body() -> Vec<u8> {
+    (0..700_000u32).map(|i| (i % 251) as u8).collect()
+}
+
+#[test]
+fn 数回に分かれて届く大きな本文もメモリへ欠けずに受ける() {
+    let body = large_body();
+    let (port, _rx) = serve_once(Some(http_response("200 OK", &body)));
+    let r = get(port, memory(body.len())).unwrap();
+    assert_eq!((r.status, r.received_bytes), (200, 700_000));
+    // 70 万バイトの差分を表示しないよう、一致かどうかで比べる
+    assert!(r.body == body, "本文が元と違う");
+}
+
+#[test]
+fn 大きな本文が上限を1バイトでも超えればメモリへは受けない() {
+    let body = large_body();
+    let (port, _rx) = serve_once(Some(http_response("200 OK", &body)));
+    let e = get(port, memory(body.len() - 1)).unwrap_err();
+    assert!(
+        matches!(&e, HttpError::Failed(m) if m.contains(SERVICE) && m.contains("大きすぎ")),
+        "{e:?}"
+    );
+}
+
+#[test]
+fn 数回に分かれて届く大きな本文もファイルへ欠けずに書く() {
+    let dir = Scratch::new("net_winhttp");
+    let path = dir.join("large.bin");
+    let body = large_body();
+    let (port, _rx) = serve_once(Some(http_response("200 OK", &body)));
+    let r = get(
+        port,
+        ResponseSink::File {
+            path: path.clone(),
+            max_bytes: body.len() as u64,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        (r.status, r.body, r.received_bytes),
+        (200, Vec::new(), 700_000)
+    );
+    assert!(std::fs::read(&path).unwrap() == body, "ファイルが元と違う");
+}
+
+#[test]
+fn 大きな本文が宣言を1バイトでも超えればファイルへ受けない() {
+    let dir = Scratch::new("net_winhttp");
+    let path = dir.join("large.bin");
+    let body = large_body();
+    let (port, _rx) = serve_once(Some(http_response("200 OK", &body)));
+    let e = get(
+        port,
+        ResponseSink::File {
+            path,
+            max_bytes: body.len() as u64 - 1,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(
+        e,
+        failed(
+            "テスト相手 から受け取るデータが宣言より大きくなりました（699999 バイトを超えました）"
+        )
+    );
+}
+
 #[test]
 fn ファイルへ受ける応答は本文をファイルへ書き_本文は空で返す() {
     let dir = Scratch::new("net_winhttp");

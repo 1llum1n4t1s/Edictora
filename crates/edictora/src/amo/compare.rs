@@ -723,4 +723,359 @@ mod tests {
         assert_eq!(c.differences[0].target, Target::Icon);
         assert!(needed_image_urls(&a, &s).is_empty());
     }
+
+    // ───────── compare_texts（欄ごとに自分の API の欄と比べる） ─────────
+
+    fn field_diff(locale: &str, field: AmoField, expected: &str, actual: &str) -> Difference {
+        Difference {
+            target: Target::Field {
+                locale: locale.to_string(),
+                field,
+            },
+            expected: expected.to_string(),
+            actual: actual.to_string(),
+        }
+    }
+
+    /// 7 欄すべてに別々の値を持つ読み出し（`support_url`・`support_email` は実応答では null なので足す）
+    fn snapshot_with_every_field() -> AddonSnapshot {
+        let mut j = addon_json();
+        j["support_url"] = serde_json::json!({ "url": { "en-US": "https://example.com/support" } });
+        j["support_email"] = serde_json::json!({ "en-US": "support@example.com" });
+        normalize_addon(&j).unwrap()
+    }
+
+    fn en_with_every_field(values: [&str; 7]) -> ExpectedAddon {
+        let mut en = locale("en-US");
+        en.name = Some(values[0].into());
+        en.summary = Some(values[1].into());
+        en.description = Some(values[2].into());
+        en.homepage = Some(values[3].into());
+        en.support_url = Some(values[4].into());
+        en.support_email = Some(values[5].into());
+        en.privacy_policy = Some(values[6].into());
+        addon(vec![en])
+    }
+
+    #[test]
+    fn 七欄すべてが自分のapiの欄と一致すれば差分なし() {
+        let policy = normalize_policy(&policy_json()).unwrap();
+        let a = en_with_every_field([
+            "Sample Addon",
+            "Does a thing.",
+            "Long text.\nSecond line.",
+            "https://example.com/",
+            "https://example.com/support",
+            "support@example.com",
+            "<p>We collect nothing.</p>",
+        ]);
+        let c = compare(
+            &a,
+            &snapshot_with_every_field(),
+            Some(&policy),
+            &RemoteDigests::new(),
+        );
+        assert_eq!(c, Comparison::default());
+    }
+
+    #[test]
+    fn 七欄すべてが違えば欄の固定順に自分のapiの値と並べて差分にする() {
+        let policy = normalize_policy(&policy_json()).unwrap();
+        let a = en_with_every_field([
+            "n",
+            "s",
+            "d",
+            "https://h",
+            "https://u",
+            "e@example.com",
+            "p",
+        ]);
+        let c = compare(
+            &a,
+            &snapshot_with_every_field(),
+            Some(&policy),
+            &RemoteDigests::new(),
+        );
+        assert_eq!(
+            c.differences,
+            vec![
+                field_diff("en-US", AmoField::Name, "n", "Sample Addon"),
+                field_diff("en-US", AmoField::Summary, "s", "Does a thing."),
+                field_diff(
+                    "en-US",
+                    AmoField::Description,
+                    "d",
+                    "Long text.\nSecond line."
+                ),
+                field_diff(
+                    "en-US",
+                    AmoField::Homepage,
+                    "https://h",
+                    "https://example.com/"
+                ),
+                field_diff(
+                    "en-US",
+                    AmoField::SupportUrl,
+                    "https://u",
+                    "https://example.com/support"
+                ),
+                field_diff(
+                    "en-US",
+                    AmoField::SupportEmail,
+                    "e@example.com",
+                    "support@example.com"
+                ),
+                field_diff(
+                    "en-US",
+                    AmoField::PrivacyPolicy,
+                    "p",
+                    "<p>We collect nothing.</p>"
+                ),
+            ]
+        );
+        assert_eq!(c.incomparable, vec![]);
+    }
+
+    #[test]
+    fn 差分はロケールの設定順に並ぶ() {
+        let mut ja = locale("ja");
+        ja.name = Some("違う".into());
+        let mut en = locale("en-US");
+        en.name = Some("Other".into());
+        let c = compare(
+            &addon(vec![ja, en]),
+            &snapshot(),
+            None,
+            &RemoteDigests::new(),
+        );
+        assert_eq!(
+            c.differences,
+            vec![
+                field_diff("ja", AmoField::Name, "違う", "サンプル"),
+                field_diff("en-US", AmoField::Name, "Other", "Sample Addon"),
+            ]
+        );
+    }
+
+    #[test]
+    fn 規約の応答が無いプライバシーポリシーは理由つきで比較不能_他の欄は比べる() {
+        let mut en = locale("en-US");
+        en.name = Some("Other".into());
+        en.privacy_policy = Some("x".into());
+        let c = compare(&addon(vec![en]), &snapshot(), None, &RemoteDigests::new());
+        assert_eq!(
+            c.differences,
+            vec![field_diff("en-US", AmoField::Name, "Other", "Sample Addon")]
+        );
+        assert_eq!(
+            c.incomparable,
+            vec![NotComparable {
+                target: Target::Field {
+                    locale: "en-US".into(),
+                    field: AmoField::PrivacyPolicy
+                },
+                reason: "eula_policy response was not read".into(),
+            }]
+        );
+    }
+
+    // ───────── compare_screenshots ─────────
+
+    fn pixels_at(index: usize) -> Target {
+        Target::Screenshot {
+            index,
+            part: ScreenshotPart::Pixels,
+        }
+    }
+
+    fn caption_at(index: usize, code: &str) -> Target {
+        Target::Screenshot {
+            index,
+            part: ScreenshotPart::Caption(code.into()),
+        }
+    }
+
+    #[test]
+    fn 設定が多ければ枚数の差分にし_対になる分だけ比べる() {
+        let s = snapshot();
+        let first = shot(1280, 800, [1, 2, 3], None);
+        let second = shot(1280, 800, [4, 5, 6], None);
+        let third = shot(1280, 800, [7, 8, 9], None);
+        let mut a = addon(vec![]);
+        a.screenshots = Some(vec![first.clone(), second.clone(), third]);
+        let c = compare(&a, &s, None, &remote_for(&s, &[&first, &second]));
+        assert_eq!(
+            c.differences,
+            vec![Difference {
+                target: Target::ScreenshotCount,
+                expected: "3".into(),
+                actual: "2".into(),
+            }]
+        );
+        assert_eq!(c.incomparable, vec![]);
+    }
+
+    #[test]
+    fn 原本が取れない画像と未取得の画像は理由つきで比較不能() {
+        let s = snapshot();
+        let first = shot(1280, 800, [1, 2, 3], None);
+        let second = shot(1280, 800, [4, 5, 6], None);
+        let mut a = addon(vec![]);
+        a.screenshots = Some(vec![first, second]);
+        let mut remote = RemoteDigests::new();
+        remote.insert(s.previews[0].image_url.clone(), Err("not a PNG".into()));
+        let c = compare(&a, &s, None, &remote);
+        assert_eq!(c.differences, vec![]);
+        assert_eq!(
+            c.incomparable,
+            vec![
+                NotComparable {
+                    target: pixels_at(0),
+                    reason: "not a PNG".into(),
+                },
+                NotComparable {
+                    target: pixels_at(1),
+                    reason: "remote image was not fetched".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn 寸法が違う画像もキャプションは比べる() {
+        let s = snapshot();
+        let first = shot(1280, 800, [1, 2, 3], None);
+        let wrong_size = shot(
+            640,
+            400,
+            [4, 5, 6],
+            Some(AmoCaption::Localized(vec![(
+                "en-US".into(),
+                "Other".into(),
+            )])),
+        );
+        let mut a = addon(vec![]);
+        a.screenshots = Some(vec![first.clone(), wrong_size]);
+        let c = compare(&a, &s, None, &remote_for(&s, &[&first]));
+        assert_eq!(
+            c.differences,
+            vec![
+                Difference {
+                    target: Target::Screenshot {
+                        index: 1,
+                        part: ScreenshotPart::Size
+                    },
+                    expected: "640x400".into(),
+                    actual: "1280x800".into(),
+                },
+                Difference {
+                    target: caption_at(1, "en-US"),
+                    expected: "Other".into(),
+                    actual: "Second".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn キャプションのロケール名は大文字小文字を区別せず_改行と前後の空白も揃える() {
+        let s = snapshot();
+        let first = shot(1280, 800, [1, 2, 3], None);
+        let second = shot(
+            1280,
+            800,
+            [4, 5, 6],
+            Some(AmoCaption::Localized(vec![(
+                "EN-us".into(),
+                "\r\nSecond \r\n".into(),
+            )])),
+        );
+        let mut a = addon(vec![]);
+        a.screenshots = Some(vec![first.clone(), second.clone()]);
+        let c = compare(&a, &s, None, &remote_for(&s, &[&first, &second]));
+        assert_eq!(c, Comparison::default());
+    }
+
+    #[test]
+    fn 複数ロケールのキャプションは書いた順に比べ_違うものだけ差分() {
+        let s = snapshot();
+        let first = shot(1280, 800, [1, 2, 3], None);
+        let second = shot(
+            1280,
+            800,
+            [4, 5, 6],
+            Some(AmoCaption::Localized(vec![
+                ("ja".into(), "二枚目".into()),
+                ("en-US".into(), "Second".into()),
+                ("fr".into(), "Deuxième".into()),
+            ])),
+        );
+        let mut a = addon(vec![]);
+        a.screenshots = Some(vec![first.clone(), second.clone()]);
+        let c = compare(&a, &s, None, &remote_for(&s, &[&first, &second]));
+        assert_eq!(
+            c.differences,
+            vec![
+                Difference {
+                    target: caption_at(1, "ja"),
+                    expected: "二枚目".into(),
+                    actual: String::new(),
+                },
+                Difference {
+                    target: caption_at(1, "fr"),
+                    expected: "Deuxième".into(),
+                    actual: String::new(),
+                },
+            ]
+        );
+    }
+
+    // ───────── needed_image_urls ─────────
+
+    const URL_11: &str = "https://addons.example.test/user-media/previews/full/11.png";
+    const URL_22: &str = "https://addons.example.test/user-media/previews/full/22.png";
+    const URL_ICON: &str = "https://addons.example.test/user-media/addon_icons/123/123456-64.png";
+
+    #[test]
+    fn 画像を何も書いていなければ原本は要らない() {
+        assert_eq!(
+            needed_image_urls(&addon(vec![]), &snapshot()),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn スクリーンショットの原本はプレビューの並びで_そのあとにアイコン() {
+        let mut a = addon(vec![]);
+        a.screenshots = Some(vec![
+            shot(1280, 800, [1, 2, 3], None),
+            shot(1280, 800, [4, 5, 6], None),
+        ]);
+        a.icon = Some(image(128, 128, [7, 7, 7]));
+        assert_eq!(
+            needed_image_urls(&a, &snapshot()),
+            vec![URL_11.to_string(), URL_22.to_string(), URL_ICON.to_string()]
+        );
+    }
+
+    #[test]
+    fn アイコンを書いていなければ_apiにアイコンのurlがあっても原本は要らない() {
+        let mut a = addon(vec![]);
+        a.screenshots = Some(vec![shot(1280, 800, [1, 2, 3], None)]);
+        assert_eq!(needed_image_urls(&a, &snapshot()), vec![URL_11.to_string()]);
+    }
+
+    #[test]
+    fn 設定が多くても原本が要るのはプレビューと対になる分だけ() {
+        let mut a = addon(vec![]);
+        a.screenshots = Some(vec![
+            shot(1280, 800, [1, 2, 3], None),
+            shot(1280, 800, [4, 5, 6], None),
+            shot(1280, 800, [7, 8, 9], None),
+        ]);
+        assert_eq!(
+            needed_image_urls(&a, &snapshot()),
+            vec![URL_11.to_string(), URL_22.to_string()]
+        );
+    }
 }

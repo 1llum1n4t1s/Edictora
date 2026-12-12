@@ -132,6 +132,33 @@ mod tests {
     }
 
     #[test]
+    fn 複数バイトの文字を壊さず秘密だけを置き換える() {
+        let mut r = SecretRedactor::new();
+        r.add_secret("秘密🔑");
+        assert_eq!(r.apply("前→秘密🔑←後 秘 密"), "前→<secret>←後 秘 密");
+    }
+
+    #[test]
+    fn 秘密が続けて現れても1つずつ置き換える() {
+        let mut r = SecretRedactor::new();
+        r.add_secret("ab");
+        assert_eq!(r.apply("abab-ab"), "<secret><secret>-<secret>");
+    }
+
+    #[test]
+    fn 空の文字列はそのまま返す() {
+        assert_eq!(redactor().apply(""), "");
+    }
+
+    #[test]
+    fn 同じ値を種類違いで足しても先に足した種類のまま() {
+        let mut r = SecretRedactor::new();
+        r.add_publisher("same-value");
+        r.add_secret("same-value");
+        assert_eq!(r.apply("x same-value"), "x <publisher>");
+    }
+
+    #[test]
     fn debugに値を出さない() {
         let text = format!("{:?}", redactor());
         assert!(!text.contains("pub-123") && !text.contains("secret-long-value"));

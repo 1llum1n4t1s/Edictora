@@ -838,6 +838,134 @@ mod tests {
         assert!(build_multipart(BOUNDARY, &[typed]).is_err());
     }
 
+    fn boundary_error() -> Option<String> {
+        Some(crate::trs!("net.the_multipart_boundary_is_not_usable").to_string())
+    }
+
+    #[test]
+    fn multipartの境界は16文字から70文字まで() {
+        let parts = [text_part("a", "b")];
+        for (length, usable) in [(15, false), (16, true), (70, true), (71, false)] {
+            let boundary = "a".repeat(length);
+            assert_eq!(
+                build_multipart(&boundary, &parts).is_ok(),
+                usable,
+                "{length}"
+            );
+        }
+    }
+
+    #[test]
+    fn multipartの境界に使える記号はハイフンとアンダースコアだけ() {
+        let parts = [text_part("a", "b")];
+        assert!(build_multipart("a-b_c-d_e-f_g-h_", &parts).is_ok());
+        for boundary in ["a=b=c=d=e=f=g=h=", "a.b.c.d.e.f.g.h.", "a/b/c/d/e/f/g/h/"] {
+            assert_eq!(
+                build_multipart(boundary, &parts).err(),
+                boundary_error(),
+                "{boundary}"
+            );
+        }
+    }
+
+    #[test]
+    fn multipartの境界の誤りは境界の文で知らせる() {
+        let parts = [text_part("a", "b")];
+        assert_eq!(build_multipart("short", &parts).err(), boundary_error());
+    }
+
+    #[test]
+    fn multipartの部品が無い誤りは専用の文で知らせる() {
+        assert_eq!(
+            build_multipart(BOUNDARY, &[]).err(),
+            Some(crate::trs!("net.a_multipart_form_needs_at_least_one_part").to_string())
+        );
+    }
+
+    #[test]
+    fn multipartのヘッダーの誤りはヘッダーの文で知らせ値を出さない() {
+        let message = Some(crate::trs!("net.a_multipart_part_header_is_not_valid").to_string());
+        assert_eq!(
+            build_multipart(BOUNDARY, &[text_part("SECRET\"", "v")]).err(),
+            message
+        );
+        let mut nul = text_part("f", "v");
+        nul.filename = Some("SECRET\0.png".to_string());
+        assert_eq!(build_multipart(BOUNDARY, &[nul]).err(), message);
+        let mut quoted = text_part("f", "v");
+        quoted.content_type = Some("image/\"png\"".to_string());
+        assert_eq!(build_multipart(BOUNDARY, &[quoted]).err(), message);
+    }
+
+    #[test]
+    fn multipartの中身の境界は後ろの部品でも見つけて失敗する() {
+        let parts = [
+            text_part("a", "fine"),
+            text_part("b", &format!("--{BOUNDARY}")),
+        ];
+        assert_eq!(build_multipart(BOUNDARY, &parts).err(), boundary_error());
+    }
+
+    #[test]
+    fn multipartは境界に似ているだけの中身を受け付ける() {
+        // 先頭の `--` と境界の一部だけでは境界にならない
+        let looks_like = format!("--{}", &BOUNDARY[..BOUNDARY.len() - 1]);
+        assert!(build_multipart(BOUNDARY, &[text_part("a", &looks_like)]).is_ok());
+    }
+
+    #[test]
+    fn multipartのファイル名だけの部品はcontent_typeの行を付けない() {
+        let part = MultipartPart {
+            name: "f".to_string(),
+            filename: Some("画像.png".to_string()),
+            content_type: None,
+            data: b"x".to_vec(),
+        };
+
+        let built = build_multipart(BOUNDARY, &[part]).unwrap();
+
+        assert_eq!(
+            built.body,
+            format!(
+                "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"f\"; filename=\"画像.png\"\r\n\r\nx\r\n--{BOUNDARY}--\r\n"
+            )
+            .into_bytes()
+        );
+    }
+
+    #[test]
+    fn multipartのcontent_typeだけの部品はファイル名を付けずに型の行を付ける() {
+        let part = MultipartPart {
+            name: "meta".to_string(),
+            filename: None,
+            content_type: Some("application/json".to_string()),
+            data: b"{}".to_vec(),
+        };
+
+        let built = build_multipart(BOUNDARY, &[part]).unwrap();
+
+        assert_eq!(
+            built.body,
+            format!(
+                "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"meta\"\r\nContent-Type: application/json\r\n\r\n{{}}\r\n--{BOUNDARY}--\r\n"
+            )
+            .into_bytes()
+        );
+    }
+
+    #[test]
+    fn multipartの空の中身は空の本文の部品になる() {
+        let built = build_multipart(BOUNDARY, &[text_part("a", "")]).unwrap();
+
+        assert_eq!(
+            built.body,
+            format!(
+                "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n\r\n--{BOUNDARY}--\r\n"
+            )
+            .into_bytes()
+        );
+    }
+
     #[test]
     fn multipartの部品のdebugは中身を出さない() {
         let part = text_part("f", "SECRET-VALUE");

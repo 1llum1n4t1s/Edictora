@@ -444,4 +444,142 @@ mod tests {
                 .is_empty()
         );
     }
+
+    fn list_diff(target: Target) -> Difference {
+        Difference {
+            target,
+            expected: String::new(),
+            actual: String::new(),
+        }
+    }
+
+    // ───────── build_patch_body の残りの分岐 ─────────
+
+    #[test]
+    fn カテゴリが差分でも正本に書いていなければ入れない() {
+        let a = addon(vec![]);
+        let body = build_patch_body(&a, &comparison(vec![list_diff(Target::Categories)])).unwrap();
+        assert_eq!(body.json, json!({}));
+    }
+
+    #[test]
+    fn カテゴリとタグは差分になった方だけ入れる() {
+        let mut a = addon(vec![]);
+        a.categories = Some(vec!["bookmarks".into()]);
+        a.tags = Some(vec!["notes".into()]);
+        let body = build_patch_body(&a, &comparison(vec![list_diff(Target::Tags)])).unwrap();
+        assert_eq!(body.json, json!({ "tags": ["notes"] }));
+    }
+
+    #[test]
+    fn 差分の欄でも正本にその欄の値が無いロケールは入れない() {
+        let mut en = locale("en-US");
+        en.summary = Some("summary".into());
+        let a = addon(vec![en]);
+        // name は正本に無い（差分の対象にならないはずの組が来ても本文に入れない）
+        let body = build_patch_body(&a, &comparison(vec![diff("en-US", AmoField::Name)])).unwrap();
+        assert_eq!(body.json, json!({}));
+    }
+
+    #[test]
+    fn 正本に無いロケールの差分は入れない() {
+        let a = addon(vec![full_locale("en-US", "en")]);
+        let body = build_patch_body(&a, &comparison(vec![diff("ja", AmoField::Name)])).unwrap();
+        assert_eq!(body.json, json!({}));
+    }
+
+    #[test]
+    fn 空のカテゴリの配列は本文を作らない() {
+        let mut a = addon(vec![]);
+        a.categories = Some(vec![]);
+        let e = build_patch_body(&a, &comparison(vec![list_diff(Target::Categories)])).unwrap_err();
+        assert_eq!(e, PatchError::BlankValue("categories".into()));
+    }
+
+    // ───────── validate_patch_body ─────────
+
+    #[test]
+    fn 最終検査は空のオブジェクトの欄を拒否する() {
+        assert_eq!(
+            validate_patch_body(&json!({ "name": {} }), &PATCH_ALLOWED_KEYS),
+            Err(PatchError::BlankValue("name".into()))
+        );
+    }
+
+    #[test]
+    fn 最終検査は空白だけの文字列の値を拒否する() {
+        assert_eq!(
+            validate_patch_body(&json!({ "name": { "en-US": "  " } }), &PATCH_ALLOWED_KEYS),
+            Err(PatchError::BlankValue("name".into()))
+        );
+        assert_eq!(
+            validate_patch_body(&json!({ "tags": ["ok", " "] }), &PATCH_ALLOWED_KEYS),
+            Err(PatchError::BlankValue("tags".into()))
+        );
+    }
+
+    #[test]
+    fn 最終検査は文字列でない値を拒否する() {
+        assert_eq!(
+            validate_patch_body(&json!({ "name": { "en-US": 5 } }), &PATCH_ALLOWED_KEYS),
+            Err(PatchError::BlankValue("name".into()))
+        );
+        assert_eq!(
+            validate_patch_body(&json!({ "tags": [1] }), &PATCH_ALLOWED_KEYS),
+            Err(PatchError::BlankValue("tags".into()))
+        );
+    }
+
+    #[test]
+    fn 最終検査はロケール別でも配列でもない値を拒否する() {
+        assert_eq!(
+            validate_patch_body(&json!({ "name": "plain" }), &PATCH_ALLOWED_KEYS),
+            Err(PatchError::BlankValue("name".into()))
+        );
+        assert_eq!(
+            validate_patch_body(&json!({ "tags": 3 }), &PATCH_ALLOWED_KEYS),
+            Err(PatchError::BlankValue("tags".into()))
+        );
+    }
+
+    #[test]
+    fn 最終検査は許可リストの欄の正しい本文を通す() {
+        let body = json!({
+            "name": { "en-US": "Name" },
+            "categories": ["bookmarks"],
+            "tags": ["a", "b"]
+        });
+        assert_eq!(validate_patch_body(&body, &PATCH_ALLOWED_KEYS), Ok(()));
+        assert_eq!(validate_patch_body(&json!({}), &PATCH_ALLOWED_KEYS), Ok(()));
+    }
+
+    #[test]
+    fn 規約の許可リストはprivacy_policyだけを通す() {
+        let body = json!({ "privacy_policy": { "en-US": "x" } });
+        assert_eq!(validate_patch_body(&body, &POLICY_ALLOWED_KEYS), Ok(()));
+        assert_eq!(
+            validate_patch_body(&json!({ "name": { "en-US": "x" } }), &POLICY_ALLOWED_KEYS),
+            Err(PatchError::ForbiddenKey("name".into()))
+        );
+    }
+
+    #[test]
+    fn 許可リスト外のキーは値が空でも禁止のキーとして報告する() {
+        assert_eq!(
+            validate_patch_body(&json!({ "slug": null }), &PATCH_ALLOWED_KEYS),
+            Err(PatchError::ForbiddenKey("slug".into()))
+        );
+    }
+
+    #[test]
+    fn 本文がオブジェクトでなければ拒否する() {
+        assert_eq!(
+            validate_patch_body(&json!("x"), &PATCH_ALLOWED_KEYS),
+            Err(PatchError::NotAnObject)
+        );
+        assert_eq!(
+            validate_patch_body(&Value::Null, &PATCH_ALLOWED_KEYS),
+            Err(PatchError::NotAnObject)
+        );
+    }
 }

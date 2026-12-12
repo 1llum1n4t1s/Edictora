@@ -1,7 +1,7 @@
 //! C# の WriteGate.test.cs の移植
 
 use edictora::Error;
-use edictora::dashboard::write_gate::{ItemPageState, ensure_allowed, evaluate};
+use edictora::dashboard::write_gate::{ItemPageState, WriteDecision, ensure_allowed, evaluate};
 
 fn state(
     status: Option<&str>,
@@ -87,6 +87,130 @@ fn evaluate_英語のステータス() {
     assert!(!evaluate(&ok_state(Some("In review"))).allowed);
     assert!(!evaluate(&ok_state(Some("Published (update pending review)"))).allowed);
     assert!(!evaluate(&ok_state(Some("Taken down"))).allowed);
+}
+
+/// 判定の結果を理由まで比べる（どの分岐で止まったかを区別する）
+mod evaluate_decision {
+    use super::*;
+
+    fn denied(reason: &str) -> WriteDecision {
+        WriteDecision {
+            allowed: false,
+            reason: reason.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_published_item_with_usable_controls() {
+        assert_eq!(
+            evaluate(&ok_state(Some("公開済み"))),
+            WriteDecision {
+                allowed: true,
+                reason: String::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_status_that_cannot_be_read() {
+        assert_eq!(
+            evaluate(&ok_state(None)),
+            denied("アイテムのステータスを読み取れません。安全のため書き込みを止めます")
+        );
+    }
+
+    #[test]
+    fn a_status_of_only_spaces() {
+        assert_eq!(
+            evaluate(&ok_state(Some("  "))),
+            denied("アイテムのステータスを読み取れません。安全のため書き込みを止めます")
+        );
+    }
+
+    #[test]
+    fn a_status_in_review_is_trimmed_in_the_reason() {
+        assert_eq!(
+            evaluate(&ok_state(Some(" 審査中 "))),
+            denied("ステータスが「審査中」のため書き込みません（審査の取り消しはしません）")
+        );
+    }
+
+    #[test]
+    fn a_status_in_review_in_capitals() {
+        assert_eq!(
+            evaluate(&ok_state(Some("IN REVIEW"))),
+            denied("ステータスが「IN REVIEW」のため書き込みません（審査の取り消しはしません）")
+        );
+    }
+
+    #[test]
+    fn a_status_that_is_not_confirmed() {
+        assert_eq!(
+            evaluate(&ok_state(Some("取り下げ"))),
+            denied(
+                "ステータス「取り下げ」は書き込みを確認済みの状態ではないため、安全のため止めます"
+            )
+        );
+    }
+
+    #[test]
+    fn a_status_that_only_looks_like_published() {
+        assert_eq!(
+            evaluate(&ok_state(Some("Not published"))),
+            denied(
+                "ステータス「Not published」は書き込みを確認済みの状態ではないため、安全のため止めます"
+            )
+        );
+    }
+
+    #[test]
+    fn a_description_field_that_is_not_found() {
+        let state = ItemPageState {
+            description_found: false,
+            ..ok_state(Some("公開済み"))
+        };
+        assert_eq!(
+            evaluate(&state),
+            denied("説明欄が見つからないため書き込みを止めます")
+        );
+    }
+
+    #[test]
+    fn a_description_field_that_cannot_be_edited() {
+        assert_eq!(
+            evaluate(&state(Some("公開済み"), false, true, true)),
+            denied("説明欄が編集できない状態のため書き込みを止めます")
+        );
+    }
+
+    #[test]
+    fn a_save_button_that_is_not_found() {
+        assert_eq!(
+            evaluate(&state(Some("公開済み"), true, false, true)),
+            denied("「下書きとして保存する」ボタンが見つからないため書き込みを止めます")
+        );
+    }
+
+    #[test]
+    fn a_save_button_that_cannot_be_clicked() {
+        assert_eq!(
+            evaluate(&state(Some("公開済み"), true, true, false)),
+            denied("「下書きとして保存する」ボタンが押せない状態のため書き込みを止めます")
+        );
+    }
+
+    #[test]
+    fn a_description_field_that_is_missing_wins_over_a_button_that_is_missing() {
+        let state = ItemPageState {
+            description_found: false,
+            save_button_found: false,
+            ..ok_state(Some("公開済み"))
+        };
+        assert_eq!(
+            evaluate(&state),
+            denied("説明欄が見つからないため書き込みを止めます")
+        );
+    }
 }
 
 #[test]

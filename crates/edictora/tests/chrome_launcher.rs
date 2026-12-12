@@ -223,6 +223,41 @@ fn 起動直後に終了したら案内つきの失敗にする() {
 }
 
 #[test]
+fn 起動した直後に書かれたポートファイルへ接続し_closeは終了を待つ() {
+    let dir = fresh_profile("launch-ok");
+    // 約 1 秒動き続ける chrome.exe の代わり（ping の間隔が時間になる）
+    let chrome_path = dir.join("runs-a-second.cmd");
+    std::fs::write(&chrome_path, "@ping -n 2 127.0.0.1 >nul\r\n").unwrap();
+    let (port, server) = serve_devtools("/devtools/browser/launched-1");
+    // 起動の後、少し遅れて Chrome がポートファイルを書く
+    let profile = dir.to_path_buf();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::fs::write(
+            profile.join("DevToolsActivePort"),
+            format!("{port}\n/devtools/browser/launched-1\n"),
+        )
+        .unwrap();
+    });
+
+    let mut chrome = launch_or_attach(&options(&dir, chrome_path), &CancelToken::new())
+        .expect("起動して接続できる");
+    writer.join().unwrap();
+    server.join().unwrap();
+
+    assert_eq!(
+        (chrome.browser_ws_url(), chrome.owned_by_tool()),
+        (
+            format!("ws://127.0.0.1:{port}/devtools/browser/launched-1").as_str(),
+            true
+        )
+    );
+    // 正常終了を待つ。2 回目の close は何もしない
+    chrome.close(None);
+    chrome.close(None);
+}
+
+#[test]
 fn 中断されていれば起動後の待ちを抜けてcancelledを返す() {
     let dir = fresh_profile("cancelled");
     let cancel = CancelToken::new();

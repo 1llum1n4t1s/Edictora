@@ -560,6 +560,117 @@ mod json_rpc {
     }
 
     #[test]
+    fn 名前の無い呼び出しは名前が空の未知のツールとして返す() {
+        let replies = exchange(
+            "mcp-no-tool-name",
+            &[request(1, "tools/call", json!({ "arguments": {} }))],
+        );
+
+        assert_eq!(
+            by_id(&replies, 1)["error"],
+            json!({ "code": -32602, "message": "Unknown tool: " })
+        );
+    }
+
+    #[test]
+    fn 引数の無い呼び出しは引数nullとして扱う() {
+        let replies = exchange(
+            "mcp-no-arguments",
+            &[request(
+                1,
+                "tools/call",
+                json!({ "name": "edictora_list_items" }),
+            )],
+        );
+
+        assert_eq!(by_id(&replies, 1)["result"]["isError"], json!(true));
+    }
+
+    #[test]
+    fn 取り消しの通知は何も返さず_知らない呼び出しの取り消しは無視する() {
+        let replies = exchange_text(
+            "mcp-cancel-unknown",
+            format!(
+                "{}\n{}\n{}\n",
+                json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 99 } }),
+                json!({ "jsonrpc": "2.0", "method": "notifications/cancelled" }),
+                request(1, "ping", json!({})),
+            ),
+        );
+
+        assert_eq!(
+            replies,
+            vec![json!({ "jsonrpc": "2.0", "id": 1, "result": {} })]
+        );
+    }
+
+    #[test]
+    fn 実行中の呼び出しは取り消しで中断し_待っている呼び出しは始めずに返す() {
+        // 設定は正しいので Chrome を開く関数まで進む。偽の関数は取り消されるまで待つ（上限つき）
+        let dir = work_dir("mcp-cancel-running");
+        let paths = test_paths(&dir);
+        std::fs::create_dir_all(paths.default_config_path().parent().unwrap()).unwrap();
+        std::fs::write(
+            paths.default_config_path(),
+            format!(
+                r#"{{ "items": [ {{ "itemId": "{ITEM_A}", "locales": {{ "ja": {{ "homepageUrl": "https://example.com/" }} }} }} ] }}"#
+            ),
+        )
+        .unwrap();
+        let waiting_opener =
+            |_: &edictora::dashboard::browser::DashboardBrowserOptions,
+             cancel: &CancelToken|
+             -> edictora::Result<edictora::dashboard::browser::DashboardBrowser> {
+                for _ in 0..2000 {
+                    if cancel.is_cancelled() {
+                        return Err(edictora::Error::Cancelled);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(edictora::Error::Dashboard(
+                    "取り消しが届きませんでした".to_string(),
+                ))
+            };
+        // 1 番を実行中に、2 番（待ち）と 1 番を順に取り消す
+        let input = format!(
+            "{}\n{}\n{}\n{}\n",
+            call(1, "edictora_diff", json!({})),
+            call(2, "edictora_pull", json!({})),
+            json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 2 } }),
+            json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 1 } }),
+        );
+        let mut output = Vec::new();
+
+        mcp::serve(
+            std::io::Cursor::new(input),
+            &mut output,
+            paths,
+            &waiting_opener,
+            &unconfigured_api(),
+            &unconfigured_amo(),
+        );
+
+        let replies: Vec<Value> = String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(
+            (
+                text_of(&by_id(&replies, 1)["result"]).starts_with("Exit code: 130 (cancelled)"),
+                text_of(&by_id(&replies, 2)["result"]),
+                by_id(&replies, 2)["result"]["isError"].clone(),
+            ),
+            (
+                true,
+                "Exit code: 130 (cancelled)\n\n--- Progress and errors ---\nCancelled before it started.\n"
+                    .to_string(),
+                json!(true)
+            )
+        );
+    }
+
+    #[test]
     fn 配列は1件ずつ送るよう求めて返す() {
         let replies = exchange_text("mcp-batch", "[]\n".to_string());
 
@@ -759,6 +870,62 @@ mod build_cli_args {
         assert_eq!(
             args("edictora_diff", json!({ "only": null })).unwrap(),
             ["diff"]
+        );
+    }
+
+    #[test]
+    fn 各引数がnullなら渡さない() {
+        assert_eq!(
+            args(
+                "edictora_push",
+                json!({ "items": null, "locales": null, "only": null, "imageScope": null, "confirm": null })
+            )
+            .unwrap(),
+            ["push"]
+        );
+    }
+
+    #[test]
+    fn image_scopeは前後の空白を除いて渡す() {
+        assert_eq!(
+            args("edictora_pull", json!({ "imageScope": " all " })).unwrap(),
+            ["pull", "--image-scope", "all"]
+        );
+    }
+
+    #[test]
+    fn submitのアイテムは前後の空白を除く() {
+        assert_eq!(
+            args(
+                "edictora_submit",
+                json!({ "item": format!(" {ITEM} "), "confirm": true })
+            )
+            .unwrap(),
+            ["submit", "--item", ITEM, "--yes"]
+        );
+    }
+
+    #[test]
+    fn submitの確認が真偽値でない() {
+        assert_eq!(
+            error("edictora_submit", json!({ "item": ITEM, "confirm": "yes" })),
+            "confirm must be true or false"
+        );
+    }
+
+    #[test]
+    fn ロケールの要素が文字列でない() {
+        assert_eq!(
+            error("edictora_pull", json!({ "locales": [1] })),
+            "locales must be an array of strings"
+        );
+    }
+
+    #[test]
+    fn image_scopeが文字列でない() {
+        assert_eq!(
+            error("edictora_diff", json!({ "imageScope": true })),
+            "imageScope must be one of: all, global, localized"
         );
     }
 
@@ -1201,6 +1368,128 @@ mod amo_tools {
                 json!({ "items": ["a", "b"], "confirm": true })
             )
             .contains("not allowed")
+        );
+    }
+
+    #[test]
+    fn 読み取りの各引数がnullなら渡さない() {
+        assert_eq!(
+            args(
+                "edictora_amo_pull",
+                json!({ "items": null, "locales": null })
+            ),
+            ["amo", "pull"]
+        );
+    }
+
+    #[test]
+    fn pushのロケールはitemの後で_yesの前に並ぶ() {
+        assert_eq!(
+            args(
+                "edictora_amo_push",
+                json!({ "item": " my-addon ", "locales": ["ja", "pt_br"], "confirm": true })
+            ),
+            [
+                "amo",
+                "push",
+                "--item=my-addon",
+                "--locale=ja",
+                "--locale=pt-br",
+                "--yes"
+            ]
+        );
+    }
+
+    #[test]
+    fn pushのitemが無い_空白だけ_文字列でないは1件の指定を求める() {
+        for item in [json!(null), json!("  "), json!(["my-addon"]), json!(1)] {
+            assert_eq!(
+                error(
+                    "edictora_amo_push",
+                    json!({ "item": item, "confirm": true })
+                ),
+                "Specify exactly one add-on to update in item"
+            );
+        }
+        assert_eq!(
+            error("edictora_amo_push", json!({ "confirm": true })),
+            "Specify exactly one add-on to update in item"
+        );
+    }
+
+    #[test]
+    fn pushの確認が無い_null_falseは承認を求める() {
+        for confirm in [None, Some(json!(null)), Some(json!(false))] {
+            let mut v = json!({ "item": "my-addon" });
+            if let Some(c) = confirm {
+                v["confirm"] = c;
+            }
+
+            assert_eq!(
+                error("edictora_amo_push", v),
+                "Writing to AMO requires confirm: true (set it only after the user approves)"
+            );
+        }
+    }
+
+    #[test]
+    fn pushの確認が真偽値でない() {
+        assert_eq!(
+            error(
+                "edictora_amo_push",
+                json!({ "item": "my-addon", "confirm": "true" })
+            ),
+            "confirm must be true or false"
+        );
+    }
+
+    #[test]
+    fn pushのアドオンの形式の誤りは確認より先に示す() {
+        assert_eq!(
+            error(
+                "edictora_amo_push",
+                json!({ "item": "--yes now", "confirm": true })
+            ),
+            "Add-ons must be given as a slug, a GUID such as {...} or a numeric ID: --yes now"
+        );
+    }
+
+    #[test]
+    fn 配列でない指定と文字列でない要素は誤り() {
+        assert_eq!(
+            error("edictora_amo_diff", json!({ "items": "my-addon" })),
+            "items must be an array of strings"
+        );
+        assert_eq!(
+            error("edictora_amo_diff", json!({ "locales": "ja" })),
+            "locales must be an array of strings"
+        );
+        assert_eq!(
+            error("edictora_amo_pull", json!({ "locales": [1] })),
+            "locales must be an array of strings"
+        );
+    }
+
+    #[test]
+    fn 読み取りのitemsの要素は前後の空白を除く() {
+        assert_eq!(
+            args("edictora_amo_diff", json!({ "items": ["  my-addon  "] })),
+            ["amo", "diff", "--item=my-addon"]
+        );
+    }
+
+    #[test]
+    fn pushに許す引数の一覧を誤りに示す() {
+        assert!(
+            error(
+                "edictora_amo_push",
+                json!({ "item": "a", "confirm": true, "only": "x" })
+            )
+            .starts_with("Argument only is not allowed (allowed: item, locales, confirm). ")
+        );
+        assert!(
+            error("edictora_amo_diff", json!({ "item": "a" }))
+                .starts_with("Argument item is not allowed (allowed: items, locales). ")
         );
     }
 
@@ -1650,6 +1939,355 @@ mod api_tools {
                 json!({ "item": ITEM, "confirm": true, "staged": "yes" })
             )
             .contains("staged")
+        );
+    }
+
+    fn api_args(name: &str, extra: Value) -> Vec<String> {
+        let mut v = json!({ "item": ITEM });
+        for (k, val) in extra.as_object().unwrap() {
+            v[k] = val.clone();
+        }
+        args(name, v)
+    }
+
+    fn api_error(name: &str, extra: Value) -> String {
+        let mut v = json!({ "item": ITEM });
+        for (k, val) in extra.as_object().unwrap() {
+            v[k] = val.clone();
+        }
+        error(name, v)
+    }
+
+    #[test]
+    fn 読み取りの2つは項目だけを渡す() {
+        assert_eq!(
+            api_args("edictora_api_rating_summary", json!({})),
+            ["api", "rating-summary", &format!("--item={ITEM}")]
+        );
+    }
+
+    #[test]
+    fn 項目idが文字列でないか空白だけなら1件の指定を求める() {
+        for item in [json!(null), json!("  "), json!(1)] {
+            assert_eq!(
+                error("edictora_api_status", json!({ "item": item })),
+                "Specify exactly one item ID in item"
+            );
+        }
+    }
+
+    #[test]
+    fn 項目idは前後の空白を除く() {
+        assert_eq!(
+            args(
+                "edictora_api_status",
+                json!({ "item": format!(" {ITEM} ") })
+            ),
+            ["api", "status", &format!("--item={ITEM}")]
+        );
+    }
+
+    #[test]
+    fn 確認が真偽値でない() {
+        assert_eq!(
+            api_error(
+                "edictora_api_cancel_submission",
+                json!({ "confirm": "true" })
+            ),
+            "confirm must be true or false"
+        );
+    }
+
+    #[test]
+    fn rollbackの確認が無いときの案内() {
+        assert_eq!(
+            api_error(
+                "edictora_api_rollback",
+                json!({ "newVersion": "1.2.3", "reason": "r", "validateOnly": false })
+            ),
+            "A real rollback requires confirm: true (set it only after the user approves). Use validateOnly: true for a dry run, which needs no confirm"
+        );
+    }
+
+    #[test]
+    fn 書き込みの確認が無いときの案内() {
+        assert_eq!(
+            api_error("edictora_api_cancel_submission", json!({})),
+            "This tool changes Chrome Web Store data and requires confirm: true (set it only after the user approves)"
+        );
+    }
+
+    #[test]
+    fn rollbackは検証のみなら確認があっても_yesを付けない() {
+        assert_eq!(
+            api_args(
+                "edictora_api_rollback",
+                json!({ "newVersion": "1.2.3", "reason": "r", "validateOnly": true, "confirm": true })
+            ),
+            [
+                "api",
+                "rollback",
+                &format!("--item={ITEM}"),
+                "--new-version=1.2.3",
+                "--reason=r",
+                "--validate-only"
+            ]
+        );
+    }
+
+    #[test]
+    fn rollbackの値は渡した順ではなく固定の順に並ぶ() {
+        assert_eq!(
+            api_args(
+                "edictora_api_rollback",
+                json!({ "confirm": true, "targetVersion": "1.0", "reason": "r", "newVersion": "1.1" })
+            ),
+            [
+                "api",
+                "rollback",
+                &format!("--item={ITEM}"),
+                "--new-version=1.1",
+                "--reason=r",
+                "--target-version=1.0",
+                "--yes"
+            ]
+        );
+    }
+
+    #[test]
+    fn rollbackの値が文字列でない() {
+        assert_eq!(
+            api_error(
+                "edictora_api_rollback",
+                json!({ "newVersion": 1, "reason": "r", "validateOnly": true })
+            ),
+            "newVersion must be a string"
+        );
+        assert_eq!(
+            api_error(
+                "edictora_api_rollback",
+                json!({ "newVersion": "1", "reason": ["r"], "validateOnly": true })
+            ),
+            "reason must be a string"
+        );
+    }
+
+    #[test]
+    fn validate_onlyが真偽値でない() {
+        assert_eq!(
+            api_error(
+                "edictora_api_rollback",
+                json!({ "newVersion": "1", "reason": "r", "validateOnly": "yes" })
+            ),
+            "validateOnly must be true or false"
+        );
+    }
+
+    #[test]
+    fn validate_onlyはrollback以外では受け付けない() {
+        assert!(
+            api_error(
+                "edictora_api_publish",
+                json!({ "validateOnly": true, "confirm": true })
+            )
+            .starts_with("Argument validateOnly is not allowed (allowed: item, staged, ")
+        );
+    }
+
+    #[test]
+    fn 公開のオプションが無ければ確認の_yesだけを付ける() {
+        assert_eq!(
+            api_args("edictora_api_publish", json!({ "confirm": true })),
+            ["api", "publish", &format!("--item={ITEM}"), "--yes"]
+        );
+    }
+
+    #[test]
+    fn 公開のfalseと割合0の扱い() {
+        assert_eq!(
+            api_args(
+                "edictora_api_publish",
+                json!({ "staged": false, "skipReview": false, "blockOnWarnings": false, "deployPercentage": 0, "confirm": true })
+            ),
+            [
+                "api",
+                "publish",
+                &format!("--item={ITEM}"),
+                "--deploy-percentage=0",
+                "--yes"
+            ]
+        );
+    }
+
+    #[test]
+    fn 割合は負数_小数_文字列を受け付けない() {
+        for value in [json!(-1), json!(1.5), json!("10")] {
+            assert_eq!(
+                api_error(
+                    "edictora_api_publish",
+                    json!({ "deployPercentage": value, "confirm": true })
+                ),
+                "deployPercentage must be a non-negative integer"
+            );
+        }
+    }
+
+    #[test]
+    fn 割合の変更で割合が無ければ渡さない() {
+        assert_eq!(
+            api_args("edictora_api_deploy_percentage", json!({ "confirm": true })),
+            [
+                "api",
+                "deploy-percentage",
+                &format!("--item={ITEM}"),
+                "--yes"
+            ]
+        );
+        assert_eq!(
+            api_error(
+                "edictora_api_deploy_percentage",
+                json!({ "percent": 1.0e1, "confirm": true })
+            ),
+            "percent must be a non-negative integer"
+        );
+    }
+
+    #[test]
+    fn アップロードのzipは絶対パスで必須() {
+        assert_eq!(
+            api_args(
+                "edictora_api_upload",
+                json!({ "zipPath": "C:\\x\\a.zip", "confirm": true })
+            ),
+            [
+                "api",
+                "upload",
+                &format!("--item={ITEM}"),
+                "--zip=C:\\x\\a.zip",
+                "--yes"
+            ]
+        );
+        assert_eq!(
+            api_error("edictora_api_upload", json!({ "confirm": true })),
+            "zipPath is required (an absolute path)"
+        );
+        assert_eq!(
+            api_error(
+                "edictora_api_upload",
+                json!({ "zipPath": "dist\\a.zip", "confirm": true })
+            ),
+            "zipPath must be an absolute path"
+        );
+        assert_eq!(
+            api_error(
+                "edictora_api_upload",
+                json!({ "zipPath": 1, "confirm": true })
+            ),
+            "zipPath must be a string"
+        );
+    }
+
+    #[test]
+    fn アップロードと公開のpreflightはfalseのときだけ省く() {
+        let base = json!({ "zipPath": "C:\\x\\a.zip", "confirm": true });
+        let with = |preflight: Value| {
+            let mut v = base.clone();
+            v["preflight"] = preflight;
+            v
+        };
+        let plain = [
+            "api",
+            "upload-and-publish",
+            &format!("--item={ITEM}"),
+            "--zip=C:\\x\\a.zip",
+            "--yes",
+        ];
+
+        assert_eq!(
+            api_args("edictora_api_upload_and_publish", with(json!(true))),
+            plain
+        );
+        assert_eq!(
+            api_args("edictora_api_upload_and_publish", with(json!(null))),
+            plain
+        );
+        assert_eq!(
+            api_error("edictora_api_upload_and_publish", with(json!("no"))),
+            "preflight must be true or false"
+        );
+    }
+
+    #[test]
+    fn 公開のオプションはpublishには無いpreflightを受け付けない() {
+        assert!(
+            api_error(
+                "edictora_api_publish",
+                json!({ "preflight": false, "confirm": true })
+            )
+            .starts_with("Argument preflight is not allowed (allowed: item, staged, ")
+        );
+    }
+
+    #[test]
+    fn 口コミの引数は固定の順に並ぶ() {
+        assert_eq!(
+            api_args(
+                "edictora_api_reviews",
+                json!({ "filter": "f", "orderBy": "o", "pageToken": "t", "pageSize": 20 })
+            ),
+            [
+                "api",
+                "reviews",
+                &format!("--item={ITEM}"),
+                "--page-size=20",
+                "--page-token=t",
+                "--order-by=o",
+                "--filter=f"
+            ]
+        );
+        assert_eq!(
+            api_error("edictora_api_reviews", json!({ "orderBy": 1 })),
+            "orderBy must be a string"
+        );
+        assert_eq!(
+            api_error("edictora_api_reviews", json!({ "pageSize": 1.5 })),
+            "pageSize must be a non-negative integer"
+        );
+    }
+
+    #[test]
+    fn 指標の誤り() {
+        assert_eq!(
+            api_error("edictora_api_metrics", json!({})),
+            "metrics must be a non-empty array of metric names"
+        );
+        assert_eq!(
+            api_error("edictora_api_metrics", json!({ "metrics": "users" })),
+            "metrics must be a non-empty array of metric names"
+        );
+        assert_eq!(
+            api_error("edictora_api_metrics", json!({ "metrics": ["users", 1] })),
+            "metrics must be an array of strings"
+        );
+        assert_eq!(
+            api_error(
+                "edictora_api_metrics",
+                json!({ "metrics": ["users"], "dimension": 1 })
+            ),
+            "dimension must be a string"
+        );
+    }
+
+    #[test]
+    fn 指標は指標だけでも渡せる() {
+        assert_eq!(
+            api_args("edictora_api_metrics", json!({ "metrics": ["users"] })),
+            [
+                "api",
+                "metrics",
+                &format!("--item={ITEM}"),
+                "--metric=users"
+            ]
         );
     }
 

@@ -16,7 +16,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
 use crate::amo_api::AmoClient;
 use crate::amo_api::jwt;
@@ -676,9 +676,6 @@ fn created_preview(response: &ApiResponse) -> Result<(u64, Option<i64>)> {
     }
 }
 
-/// 並びの 1 枚分（id・現在の position・送るキャプション）
-type Entry<'a> = (u64, Option<i64>, &'a Vec<(String, String)>);
-
 /// 作成 → 位置・キャプションの PATCH → 削除
 fn write_screenshots(
     writer: &Writer<'_, '_>,
@@ -694,7 +691,7 @@ fn write_screenshots(
     let keys = remote_locale_keys(snapshot, None);
     let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
     // 並びの順の（id, 現在の position, 送るキャプション）
-    let mut entries: Vec<Entry<'_>> = Vec::new();
+    let mut entries: Vec<screenshots::Entry<'_>> = Vec::new();
     let mut created = 0;
     for slot in &plan.slots {
         match slot {
@@ -726,38 +723,14 @@ fn write_screenshots(
         }
     }
 
-    // 並びが (position, id) の昇順になっていれば、位置は送らない
-    let in_order = entries
-        .windows(2)
-        .all(|w| matches!((w[0].1, w[1].1), (Some(a), Some(b)) if (a, w[0].0) < (b, w[1].0)))
-        && entries.iter().all(|e| e.1.is_some());
+    // 位置・キャプションの本文の決め方は `screenshots::preview_patches`（純粋関数）
     let mut patched = 0;
-    for (index, (id, position, captions)) in entries.iter().enumerate() {
-        let index = index as i64;
-        let mut body = Map::new();
-        if !in_order && *position != Some(index) {
-            body.insert("position".to_string(), json!(index));
-        }
-        if !captions.is_empty() {
-            let map: Map<String, Value> = captions
-                .iter()
-                .map(|(code, text)| {
-                    (
-                        patch::canonical_locale(code, &keys),
-                        Value::String(text.clone()),
-                    )
-                })
-                .collect();
-            body.insert("caption".to_string(), Value::Object(map));
-        }
-        if body.is_empty() {
-            continue;
-        }
+    for (id, body) in screenshots::preview_patches(&entries, &keys) {
         writer.json(
             "PATCH preview",
             HttpMethod::Patch,
             previews(&format!("{id}/")),
-            &Value::Object(body),
+            &body,
         )?;
         patched += 1;
     }

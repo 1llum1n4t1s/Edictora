@@ -1050,6 +1050,134 @@ mod tests {
         }
     }
 
+    /// `api` と `amo` は別の文法の解釈（`api_args`・`amo_args`）へ委譲し、結果を `CliCommand` に写す
+    mod delegation {
+        use super::*;
+        use crate::cws_api::actions::ApiAction;
+
+        fn api_status() -> CliCommand {
+            let mut expected = CliCommand::of(CliCommandKind::Api);
+            expected.api = Some(ApiCommand {
+                item_id: ITEM.to_string(),
+                action: ApiAction::Status,
+                yes: false,
+            });
+            expected
+        }
+
+        #[test]
+        fn apiの読み取りはapiコマンドになる() {
+            assert_eq!(ok(&["api", "status", "--item", ITEM]), api_status());
+        }
+
+        #[test]
+        fn apiは大文字小文字を区別しない() {
+            assert_eq!(ok(&["API", "status", "--item", ITEM]), api_status());
+        }
+
+        #[test]
+        fn apiの書き込みは_yesを写す() {
+            let mut expected = CliCommand::of(CliCommandKind::Api);
+            expected.yes = true;
+            expected.api = Some(ApiCommand {
+                item_id: ITEM.to_string(),
+                action: ApiAction::CancelSubmission,
+                yes: true,
+            });
+
+            assert_eq!(
+                ok(&["api", "cancel-submission", "--item", ITEM, "--yes"]),
+                expected
+            );
+        }
+
+        #[test]
+        fn apiのヘルプはヘルプのコマンドになる() {
+            assert_eq!(ok(&["api", "--help"]), CliCommand::of(CliCommandKind::Help));
+        }
+
+        #[test]
+        fn apiのバージョンはバージョンのコマンドになる() {
+            assert_eq!(
+                ok(&["api", "version"]),
+                CliCommand::of(CliCommandKind::Version)
+            );
+        }
+
+        #[test]
+        fn apiの誤りはそのまま使い方の誤り() {
+            assert_eq!(
+                message(&["api", "status"]),
+                "api status には --item が必要です"
+            );
+        }
+
+        #[test]
+        fn amoの読み取りはamoコマンドになり設定ファイルの指定を写す() {
+            let mut expected = CliCommand::of(CliCommandKind::Amo);
+            expected.config_path = Some("c.json".to_string());
+            expected.amo = Some(AmoCommand {
+                action: amo_args::AmoAction::Diff,
+                addons: vec!["my-addon".to_string()],
+                locales: vec!["ja".to_string()],
+                config_path: Some("c.json".to_string()),
+                yes: false,
+            });
+
+            assert_eq!(
+                ok(&[
+                    "amo", "diff", "--item", "my-addon", "--locale", "ja", "--config", "c.json"
+                ]),
+                expected
+            );
+        }
+
+        #[test]
+        fn amoは大文字小文字を区別しない() {
+            assert_eq!(
+                ok(&["AMO", "pull"]).amo.map(|a| a.action),
+                Some(amo_args::AmoAction::Pull)
+            );
+        }
+
+        #[test]
+        fn amoの書き込みは_yesを写す() {
+            let parsed = ok(&["amo", "push", "--item", "my-addon", "--yes"]);
+
+            assert_eq!((parsed.kind, parsed.yes), (CliCommandKind::Amo, true));
+        }
+
+        #[test]
+        fn amoのヘルプとバージョンは対応するコマンドになる() {
+            assert_eq!(ok(&["amo", "-h"]), CliCommand::of(CliCommandKind::Help));
+            assert_eq!(
+                ok(&["amo", "version"]),
+                CliCommand::of(CliCommandKind::Version)
+            );
+        }
+
+        #[test]
+        fn amoの誤りはそのまま使い方の誤り() {
+            assert_eq!(
+                message(&["amo", "push", "--item", "a"]),
+                "amo push は AMO へ書き込むため --yes が必要です"
+            );
+        }
+
+        #[test]
+        fn 先頭がapiやamoに一致しない語は委譲しない() {
+            assert_eq!(
+                message(&["apis"]),
+                "不明なコマンドです: apis（--help で使い方を表示）"
+            );
+        }
+
+        #[test]
+        fn 先頭以外のapiは委譲しない() {
+            assert_eq!(message(&["diff", "api"]), "余分な引数です: api");
+        }
+    }
+
     mod only {
         use super::*;
 

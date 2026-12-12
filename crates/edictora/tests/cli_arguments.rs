@@ -322,4 +322,30 @@ mod exe {
 
         assert!(err.starts_with("Error: "), "{err}");
     }
+
+    #[test]
+    fn velopackが引数なしで起動したら案内だけを出して終了コード0でchromeを開かない() {
+        let (code, out, err) = run_exe(
+            "cli-velopack-firstrun",
+            &[("VELOPACK_FIRSTRUN", "1"), ("EDICTORA_LANGUAGE", "ja")],
+            &[],
+        );
+
+        assert_eq!(
+            (code, out.as_str(), err.as_str()),
+            (
+                0,
+                "",
+                "Edictora をインストールしました。コマンドプロンプトで edictora --help を実行すると使い方を表示します。\n"
+            )
+        );
+    }
+
+    #[test]
+    fn 環境変数が無ければ引数なしは既定のdiffとして設定を読みに行く() {
+        // VELOPACK_* が無い引数なしの起動は案内ではなく通常の CLI（設定ファイルが無いので 2 で止まり、Chrome は開かない）
+        let (code, _, err) = run_exe("cli-no-args", &[("EDICTORA_LANGUAGE", "ja")], &[]);
+
+        assert_eq!(code, 2, "{err}");
+    }
 }

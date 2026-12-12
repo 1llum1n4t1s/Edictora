@@ -93,6 +93,8 @@ enum Revision {
     Submitted,
 }
 
+/// 版の要約の行を足す。チャネルの番号は API の `distributionChannels` 内の位置（1 始まり）で、
+/// 表示しないチャネル（オブジェクトでない・版も配信率もない）があっても後ろの番号は詰めない
 fn append_revision(lines: &mut Vec<String>, kind: Revision, revision: Option<&Value>) {
     let Some(Value::Object(record)) = revision else {
         return;

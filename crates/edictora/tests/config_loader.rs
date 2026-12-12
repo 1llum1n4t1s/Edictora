@@ -980,6 +980,32 @@ mod load {
         );
     }
 
+    /// 他のプロセスが排他で開いている（共有なし）ファイルは読めない。OS のエラー文は環境で変わるので、前半だけ確かめる
+    #[cfg(windows)]
+    #[test]
+    fn 読めない設定ファイルは読めない旨と場所を示す() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let ctx = Ctx::new("config-load-locked");
+        let file = ctx.dir.join("locked.json");
+        std::fs::write(&file, r#"{ "items": [] }"#).unwrap();
+        let _held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&file)
+            .unwrap();
+        let message = config_err(config::load(
+            Some(path_str(&file)),
+            None,
+            None,
+            true,
+            &ctx.paths,
+        ));
+        let prefix = format!("設定ファイルを読めません: {}（", file.display());
+        assert!(message.starts_with(&prefix), "{message}");
+        assert!(message.ends_with('）'), "{message}");
+    }
+
     #[test]
     fn 指定が無ければ既定の場所の設定ファイルを読む() {
         let ctx = Ctx::new("config-load-default-path");

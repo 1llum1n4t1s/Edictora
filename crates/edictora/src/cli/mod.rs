@@ -745,33 +745,7 @@ impl<'a> CliApp<'a> {
             self.warn_missing_homepage(expected);
             if expected.has_text() {
                 let result = services::push(&mut page, expected, &progress, cancel)?;
-                self.outln(&item_title(&result.item_name, &result.item_id));
-                if let Some(key) = &expected.category {
-                    let line = if result.category_updated {
-                        tr!("cli.category_saved_as_draft_and_verified", value = key)
-                    } else {
-                        trs!("cli.category_no_changes").to_string()
-                    };
-                    self.outln(&line);
-                }
-                for locale in &result.locales {
-                    let line = if locale.outcome == LocalePushOutcome::Saved {
-                        let names: Vec<&str> = locale
-                            .updated_fields
-                            .iter()
-                            .map(|f| f.display_name())
-                            .collect();
-                        tr!(
-                            "cli.saved_as_draft_and_verified",
-                            locale = locale.locale,
-                            text = names.join(trs!("cli.name_separator"))
-                        )
-                    } else {
-                        tr!(
-                            "cli.no_changes_matches_the_source_files",
-                            locale = locale.locale
-                        )
-                    };
+                for line in push_text_lines(&result, expected.category.as_deref()) {
                     self.outln(&line);
                 }
             }
@@ -779,34 +753,16 @@ impl<'a> CliApp<'a> {
             if expected.has_images() {
                 let result =
                     services::push_images(&mut page, &fetcher, expected, &progress, cancel)?;
-                if !expected.has_text() {
-                    self.outln(&item_title(&result.item_name, &result.item_id));
-                }
-                for label in &result.saved {
-                    self.outln(&tr!(
-                        "cli.images_saved_as_draft_and_verified",
-                        label = label
-                    ));
-                }
-                for label in &result.unchanged {
-                    self.outln(&tr!("cli.images_no_changes", label = label));
+                for line in push_images_lines(&result, !expected.has_text()) {
+                    self.outln(&line);
                 }
             }
             // 「プライバシー」タブは、テキスト・画像の保存・照合が終わってから（別の保存として行う）
             if expected.has_privacy() {
                 let result = services::push_privacy(&mut page, expected, &progress, cancel)?;
-                if !expected.has_text() && !expected.has_images() {
-                    self.outln(&item_title(&result.item_name, &result.item_id));
-                }
-                if result.updated.is_empty() {
-                    self.outln(trs!("cli.privacy_no_changes"));
-                } else {
-                    let names: Vec<String> =
-                        result.updated.iter().map(|f| f.display_name()).collect();
-                    self.outln(&tr!(
-                        "cli.privacy_saved_as_draft_and_verified",
-                        text = names.join(trs!("cli.name_separator"))
-                    ));
+                let with_title = !expected.has_text() && !expected.has_images();
+                for line in push_privacy_lines(&result, with_title) {
+                    self.outln(&line);
                 }
             }
         }
@@ -990,6 +946,71 @@ pub fn select_targets(config: &EdictoraConfig, command: &CliCommand) -> Result<V
     Ok(result)
 }
 
+/// push のテキスト部分の出力行（見出し・カテゴリ・ロケールごとの結果）。`category` は正本のカテゴリのキー
+fn push_text_lines(result: &services::PushResult, category: Option<&str>) -> Vec<String> {
+    let mut lines = vec![item_title(&result.item_name, &result.item_id)];
+    if let Some(key) = category {
+        lines.push(if result.category_updated {
+            tr!("cli.category_saved_as_draft_and_verified", value = key)
+        } else {
+            trs!("cli.category_no_changes").to_string()
+        });
+    }
+    for locale in &result.locales {
+        lines.push(if locale.outcome == LocalePushOutcome::Saved {
+            let names: Vec<&str> = locale
+                .updated_fields
+                .iter()
+                .map(|f| f.display_name())
+                .collect();
+            tr!(
+                "cli.saved_as_draft_and_verified",
+                locale = locale.locale,
+                text = names.join(trs!("cli.name_separator"))
+            )
+        } else {
+            tr!(
+                "cli.no_changes_matches_the_source_files",
+                locale = locale.locale
+            )
+        });
+    }
+    lines
+}
+
+/// push の画像部分の出力行。`with_title` は、同じアイテムのテキストが先に見出しを出していないとき true
+fn push_images_lines(result: &services::ImagePushResult, with_title: bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    if with_title {
+        lines.push(item_title(&result.item_name, &result.item_id));
+    }
+    for label in &result.saved {
+        lines.push(tr!("cli.images_saved_as_draft_and_verified", label = label));
+    }
+    for label in &result.unchanged {
+        lines.push(tr!("cli.images_no_changes", label = label));
+    }
+    lines
+}
+
+/// push の「プライバシー」タブ部分の出力行。`with_title` は、テキストも画像も先に見出しを出していないとき true
+fn push_privacy_lines(result: &services::PrivacyPushResult, with_title: bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    if with_title {
+        lines.push(item_title(&result.item_name, &result.item_id));
+    }
+    if result.updated.is_empty() {
+        lines.push(trs!("cli.privacy_no_changes").to_string());
+    } else {
+        let names: Vec<String> = result.updated.iter().map(|f| f.display_name()).collect();
+        lines.push(tr!(
+            "cli.privacy_saved_as_draft_and_verified",
+            text = names.join(trs!("cli.name_separator"))
+        ));
+    }
+    lines
+}
+
 fn item_header(item: &ExpectedItem, status: Option<&str>, locales: &[String]) -> String {
     let status = status
         .map(|s| tr!("cli.status", status = s))
@@ -1129,6 +1150,471 @@ mod tests {
             locales,
             category: None,
             error: None,
+        }
+    }
+
+    /// `select_targets` は設定（説明文のファイルや画像を持たない形）から対象を選ぶ
+    mod select_targets {
+        use std::collections::BTreeMap;
+        use std::path::PathBuf;
+
+        use super::*;
+        use crate::config::{ItemConfig, LocaleConfig};
+
+        const ITEM_A: &str = "abcdefghijklmnopabcdefghijklmnop";
+        const ITEM_B: &str = "ponmlkjihgfedcbaponmlkjihgfedcba";
+
+        fn locale_config(code: &str) -> LocaleConfig {
+            LocaleConfig {
+                code: code.to_string(),
+                description: None,
+                urls: BTreeMap::from([(
+                    ListingField::HomepageUrl,
+                    format!("https://example.com/{code}"),
+                )]),
+            }
+        }
+
+        fn item_config(id: &str, name: &str, locales: &[&str]) -> ItemConfig {
+            ItemConfig {
+                item_id: id.to_string(),
+                display_name: name.to_string(),
+                base_directory: PathBuf::from("C:/repo"),
+                locales: locales.iter().map(|c| locale_config(c)).collect(),
+                category: None,
+                images: None,
+                privacy: None,
+            }
+        }
+
+        fn config_of(items: Vec<ItemConfig>) -> EdictoraConfig {
+            EdictoraConfig {
+                source_path: PathBuf::from("C:/repo/config.json"),
+                profile_directory: PathBuf::from("C:/profile"),
+                chrome_path: None,
+                google_account: None,
+                items,
+                amo_addons: Vec::new(),
+            }
+        }
+
+        /// 2 件: A（ja・en）と B（ja のみ）
+        fn two_items() -> EdictoraConfig {
+            config_of(vec![
+                item_config(ITEM_A, "A", &["ja", "en"]),
+                item_config(ITEM_B, "B", &["ja"]),
+            ])
+        }
+
+        fn select(config: &EdictoraConfig, args: &[&str]) -> Result<Vec<ExpectedItem>> {
+            select_targets(config, &args::parse(args).unwrap())
+        }
+
+        /// 選ばれたアイテムの ID と、そのテキストのロケールのコード
+        fn chosen(result: Result<Vec<ExpectedItem>>) -> Vec<(String, Vec<String>)> {
+            result
+                .unwrap()
+                .into_iter()
+                .map(|i| (i.item_id, i.locales.into_iter().map(|l| l.code).collect()))
+                .collect()
+        }
+
+        fn config_message(result: Result<Vec<ExpectedItem>>) -> String {
+            match result {
+                Err(Error::Config(message)) => message,
+                other => panic!("設定の誤りになるはず: {other:?}"),
+            }
+        }
+
+        fn pair(id: &str, locales: &[&str]) -> (String, Vec<String>) {
+            (
+                id.to_string(),
+                locales.iter().map(|l| l.to_string()).collect(),
+            )
+        }
+
+        #[test]
+        fn アイテムが無い設定() {
+            let result = select(&config_of(Vec::new()), &["diff"]);
+
+            assert_eq!(
+                config_message(result),
+                "設定ファイルに items がありません: C:/repo/config.json"
+            );
+        }
+
+        #[test]
+        fn 指定が無ければ全アイテムを設定の並びで選ぶ() {
+            let result = select(&two_items(), &["diff"]);
+
+            assert_eq!(
+                chosen(result),
+                vec![pair(ITEM_A, &["ja", "en"]), pair(ITEM_B, &["ja"])]
+            );
+        }
+
+        #[test]
+        fn アイテムは指定した順に選ぶ() {
+            let result = select(&two_items(), &["diff", "--item", ITEM_B, "--item", ITEM_A]);
+
+            assert_eq!(
+                chosen(result),
+                vec![pair(ITEM_B, &["ja"]), pair(ITEM_A, &["ja", "en"])]
+            );
+        }
+
+        #[test]
+        fn 設定に無いアイテム() {
+            let config = config_of(vec![item_config(ITEM_A, "A", &["ja"])]);
+
+            let result = select(&config, &["diff", "--item", ITEM_A, "--item", ITEM_B]);
+
+            assert_eq!(
+                config_message(result),
+                format!("設定ファイルにアイテム {ITEM_B} がありません")
+            );
+        }
+
+        #[test]
+        fn ロケールを指定すると全件では持つアイテムだけを残しロケールを絞る() {
+            let result = select(&two_items(), &["diff", "--locale", "EN"]);
+
+            assert_eq!(chosen(result), vec![pair(ITEM_A, &["en"])]);
+        }
+
+        #[test]
+        fn ロケールは設定の並びで残る() {
+            let result = select(&two_items(), &["diff", "--locale", "en", "--locale", "ja"]);
+
+            assert_eq!(
+                chosen(result),
+                vec![pair(ITEM_A, &["en", "ja"]), pair(ITEM_B, &["ja"])]
+            );
+        }
+
+        #[test]
+        fn 一部のロケールだけ当たるアイテムはその分だけ残る() {
+            let result = select(&two_items(), &["diff", "--locale", "ja", "--locale", "fr"]);
+
+            assert_eq!(
+                chosen(result),
+                vec![pair(ITEM_A, &["ja"]), pair(ITEM_B, &["ja"])]
+            );
+        }
+
+        #[test]
+        fn どのアイテムにも無いロケール() {
+            let result = select(&two_items(), &["diff", "--locale", "fr", "--locale", "de"]);
+
+            assert_eq!(
+                config_message(result),
+                "指定したロケール（fr, de）を持つアイテムが設定にありません"
+            );
+        }
+
+        #[test]
+        fn 明示したアイテムに無いロケールは誤り() {
+            let result = select(&two_items(), &["diff", "--item", ITEM_B, "--locale", "en"]);
+
+            assert_eq!(
+                config_message(result),
+                format!("B ({ITEM_B}) の設定にロケール en がありません")
+            );
+        }
+
+        #[test]
+        fn 明示したアイテムの最初に欠けたロケールを示す() {
+            let result = select(
+                &two_items(),
+                &[
+                    "diff", "--item", ITEM_A, "--locale", "ja", "--locale", "fr", "--locale", "de",
+                ],
+            );
+
+            assert_eq!(
+                config_message(result),
+                format!("A ({ITEM_A}) の設定にロケール fr がありません")
+            );
+        }
+
+        #[test]
+        fn 明示したアイテムが持つロケール() {
+            let result = select(&two_items(), &["diff", "--item", ITEM_A, "--locale", "en"]);
+
+            assert_eq!(chosen(result), vec![pair(ITEM_A, &["en"])]);
+        }
+
+        #[test]
+        fn カテゴリだけのアイテムはロケールが空のままテキストの対象になる() {
+            let mut only_category = item_config(ITEM_B, "B", &[]);
+            only_category.category = Some("tools".to_string());
+            let config = config_of(vec![only_category]);
+
+            let result = select(&config, &["diff"]);
+
+            let items = result.unwrap();
+            assert_eq!(
+                items,
+                vec![ExpectedItem {
+                    item_id: ITEM_B.to_string(),
+                    display_name: "B".to_string(),
+                    locales: Vec::new(),
+                    category: Some("tools".to_string()),
+                    images: None,
+                    privacy: None,
+                }]
+            );
+        }
+
+        #[test]
+        fn テキストもカテゴリも無いアイテムは全件では飛ばす() {
+            let config = config_of(vec![
+                item_config(ITEM_B, "B", &[]),
+                item_config(ITEM_A, "A", &["ja"]),
+            ]);
+
+            let result = select(&config, &["diff"]);
+
+            assert_eq!(chosen(result), vec![pair(ITEM_A, &["ja"])]);
+        }
+
+        #[test]
+        fn テキストもカテゴリも無いアイテムを明示したら誤り() {
+            let config = config_of(vec![item_config(ITEM_B, "B", &[])]);
+
+            let result = select(&config, &["diff", "--item", ITEM_B]);
+
+            assert_eq!(
+                config_message(result),
+                format!(
+                    "アイテム {ITEM_B} には、指定したオプションで処理する対象がありません（--only・--image-scope と、設定の images・locales を確認してください）"
+                )
+            );
+        }
+
+        #[test]
+        fn 対象を持つアイテムが1つも無い() {
+            let result = select(&two_items(), &["diff", "--only", "images"]);
+
+            assert_eq!(
+                config_message(result),
+                "指定したオプションで処理する対象を持つアイテムが設定ファイルにありません"
+            );
+        }
+
+        #[test]
+        fn only_textの外ではテキストを対象にしない() {
+            let result = select(&two_items(), &["diff", "--only", "privacy"]);
+
+            assert!(matches!(result, Err(Error::Config(_))), "{result:?}");
+        }
+    }
+
+    mod push_text_lines {
+        use super::*;
+        use crate::services::{LocalePushResult, PushResult};
+
+        fn result(category_updated: bool, locales: Vec<LocalePushResult>) -> PushResult {
+            PushResult {
+                item_id: "abcdefghijklmnopabcdefghijklmnop".to_string(),
+                item_name: "テスト".to_string(),
+                category_updated,
+                locales,
+                final_comparison: Vec::new(),
+            }
+        }
+
+        fn locale(
+            code: &str,
+            outcome: LocalePushOutcome,
+            fields: &[ListingField],
+        ) -> LocalePushResult {
+            LocalePushResult {
+                locale: code.to_string(),
+                outcome,
+                updated_fields: fields.to_vec(),
+            }
+        }
+
+        const TITLE: &str = "== テスト (abcdefghijklmnopabcdefghijklmnop)";
+
+        #[test]
+        fn 見出しだけ() {
+            assert_eq!(push_text_lines(&result(false, Vec::new()), None), [TITLE]);
+        }
+
+        #[test]
+        fn 保存したロケールは更新した欄を中黒でつなぐ() {
+            let saved = locale(
+                "ja",
+                LocalePushOutcome::Saved,
+                &[ListingField::Description, ListingField::HomepageUrl],
+            );
+
+            assert_eq!(
+                push_text_lines(&result(false, vec![saved]), None),
+                [TITLE, "  [ja] 下書き保存・照合済み: 説明・ホームページ URL"]
+            );
+        }
+
+        #[test]
+        fn 差分の無いロケールは変更なし() {
+            let unchanged = locale("en", LocalePushOutcome::Unchanged, &[]);
+
+            assert_eq!(
+                push_text_lines(&result(false, vec![unchanged]), None),
+                [TITLE, "  [en] 変更なし（正本と一致）"]
+            );
+        }
+
+        #[test]
+        fn ロケールは渡された順に並ぶ() {
+            let locales = vec![
+                locale("en", LocalePushOutcome::Unchanged, &[]),
+                locale("ja", LocalePushOutcome::Saved, &[ListingField::Description]),
+            ];
+
+            assert_eq!(
+                push_text_lines(&result(false, locales), None),
+                [
+                    TITLE,
+                    "  [en] 変更なし（正本と一致）",
+                    "  [ja] 下書き保存・照合済み: 説明"
+                ]
+            );
+        }
+
+        #[test]
+        fn カテゴリを保存したらロケールの前に出す() {
+            let unchanged = locale("ja", LocalePushOutcome::Unchanged, &[]);
+
+            assert_eq!(
+                push_text_lines(&result(true, vec![unchanged]), Some("developer_tools")),
+                [
+                    TITLE,
+                    "  [カテゴリ] 下書き保存・照合済み: developer_tools",
+                    "  [ja] 変更なし（正本と一致）"
+                ]
+            );
+        }
+
+        #[test]
+        fn カテゴリが正本にあって差分が無ければ変更なし() {
+            assert_eq!(
+                push_text_lines(&result(false, Vec::new()), Some("developer_tools")),
+                [TITLE, "  [カテゴリ] 変更なし（正本と一致）"]
+            );
+        }
+
+        #[test]
+        fn カテゴリが正本に無ければ更新済みでも出さない() {
+            assert_eq!(push_text_lines(&result(true, Vec::new()), None), [TITLE]);
+        }
+    }
+
+    mod push_images_lines {
+        use super::*;
+        use crate::services::ImagePushResult;
+
+        fn result(saved: &[&str], unchanged: &[&str]) -> ImagePushResult {
+            ImagePushResult {
+                item_id: "abcdefghijklmnopabcdefghijklmnop".to_string(),
+                item_name: "テスト".to_string(),
+                saved: saved.iter().map(|s| s.to_string()).collect(),
+                unchanged: unchanged.iter().map(|s| s.to_string()).collect(),
+                final_comparison: Vec::new(),
+            }
+        }
+
+        const TITLE: &str = "== テスト (abcdefghijklmnopabcdefghijklmnop)";
+
+        #[test]
+        fn テキストが見出しを出していれば出さない() {
+            assert_eq!(
+                push_images_lines(&result(&["アイコン"], &[]), false),
+                ["  アイコン: 下書き保存して照合しました"]
+            );
+        }
+
+        #[test]
+        fn 画像だけなら見出しから出す() {
+            assert_eq!(
+                push_images_lines(&result(&[], &["アイコン"]), true),
+                [TITLE, "  アイコン: 変更なし（正本と一致）"]
+            );
+        }
+
+        #[test]
+        fn 保存したものを先に_変更なしを後に並べる() {
+            assert_eq!(
+                push_images_lines(&result(&["A", "B"], &["C"]), false),
+                [
+                    "  A: 下書き保存して照合しました",
+                    "  B: 下書き保存して照合しました",
+                    "  C: 変更なし（正本と一致）"
+                ]
+            );
+        }
+
+        #[test]
+        fn 何も無ければ空() {
+            assert_eq!(
+                push_images_lines(&result(&[], &[]), false),
+                Vec::<String>::new()
+            );
+        }
+    }
+
+    mod push_privacy_lines {
+        use super::*;
+        use crate::privacy::{PrivacyComparison, PrivacyField};
+        use crate::services::PrivacyPushResult;
+
+        fn result(updated: Vec<PrivacyField>) -> PrivacyPushResult {
+            PrivacyPushResult {
+                item_id: "abcdefghijklmnopabcdefghijklmnop".to_string(),
+                item_name: "テスト".to_string(),
+                updated,
+                final_comparison: PrivacyComparison {
+                    item_id: "abcdefghijklmnopabcdefghijklmnop".to_string(),
+                    item_name: "テスト".to_string(),
+                    rows: Vec::new(),
+                    error: None,
+                },
+            }
+        }
+
+        const TITLE: &str = "== テスト (abcdefghijklmnopabcdefghijklmnop)";
+
+        #[test]
+        fn 差分が無ければ変更なし() {
+            assert_eq!(
+                push_privacy_lines(&result(Vec::new()), false),
+                ["「プライバシー」タブ: 変更なし（正本と一致）"]
+            );
+        }
+
+        #[test]
+        fn 更新した欄を中黒でつなぐ() {
+            let updated = vec![
+                PrivacyField::SinglePurpose,
+                PrivacyField::Permission("activeTab".to_string()),
+            ];
+
+            assert_eq!(
+                push_privacy_lines(&result(updated), false),
+                [
+                    "「プライバシー」タブ: 下書き保存して照合しました（単一用途の説明・権限の正当性（activeTab））"
+                ]
+            );
+        }
+
+        #[test]
+        fn 先の節が見出しを出していなければ見出しから出す() {
+            assert_eq!(
+                push_privacy_lines(&result(Vec::new()), true),
+                [TITLE, "「プライバシー」タブ: 変更なし（正本と一致）"]
+            );
         }
     }
 

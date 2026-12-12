@@ -625,4 +625,149 @@ mod tests {
             ["x", trs!("api.publish_result_unknown_after_upload")]
         );
     }
+
+    mod upload_notes {
+        use super::*;
+
+        fn response(status: u16, body: &str) -> ApiResponse {
+            ApiResponse {
+                status,
+                body: body.to_string(),
+            }
+        }
+
+        #[test]
+        fn 完了は成功の1行だけ() {
+            let r = response(200, r#"{"uploadState":"SUCCEEDED"}"#);
+
+            assert_eq!(
+                upload_notes(&r, UploadOutcome::Succeeded),
+                [tr!("api.upload_succeeded", status = 200)]
+            );
+        }
+
+        #[test]
+        fn 成功扱いのhttpでも失敗なら状態を示し公開しなかったことを添える() {
+            let r = response(200, r#"{"uploadState":"FAILED"}"#);
+
+            assert_eq!(
+                upload_notes(&r, UploadOutcome::Failed),
+                [
+                    tr!("api.upload_failed", status = 200, state = "FAILED"),
+                    trs!("api.publish_not_attempted").to_string(),
+                ]
+            );
+        }
+
+        #[test]
+        fn 状態が文字列でなければ状態はハイフンで示す() {
+            let r = response(200, r#"{"uploadState":3,"itemError":"boom"}"#);
+
+            assert_eq!(
+                upload_notes(&r, UploadOutcome::Failed),
+                [
+                    tr!("api.upload_failed", status = 200, state = "-"),
+                    trs!("api.publish_not_attempted").to_string(),
+                ]
+            );
+        }
+
+        #[test]
+        fn 成功扱いのhttpの失敗でも助言があればその間に挟む() {
+            let r = response(
+                200,
+                r#"{"uploadState":"FAILED","error":"item is in review"}"#,
+            );
+
+            assert_eq!(
+                upload_notes(&r, UploadOutcome::Failed),
+                [
+                    tr!("api.upload_failed", status = 200, state = "FAILED"),
+                    trs!("api.hint_in_review").to_string(),
+                    trs!("api.publish_not_attempted").to_string(),
+                ]
+            );
+        }
+
+        #[test]
+        fn httpの失敗はステータスと助言と公開しなかったことを示す() {
+            let r = response(403, "");
+
+            assert_eq!(
+                upload_notes(&r, UploadOutcome::Failed),
+                [
+                    tr!("api.http_error", status = 403),
+                    trs!("api.hint_authentication_failed").to_string(),
+                    trs!("api.publish_not_attempted").to_string(),
+                ]
+            );
+        }
+
+        #[test]
+        fn 助言の無いhttpの失敗は助言なし() {
+            let r = response(400, "bad");
+
+            assert_eq!(
+                upload_notes(&r, UploadOutcome::Failed),
+                [
+                    tr!("api.http_error", status = 400),
+                    trs!("api.publish_not_attempted").to_string(),
+                ]
+            );
+        }
+
+        #[test]
+        fn 処理中は再アップロードを止める案内と注意を添える() {
+            let r = response(200, r#"{"uploadState":"IN_PROGRESS"}"#);
+
+            assert_eq!(
+                upload_notes(&r, UploadOutcome::Processing),
+                [
+                    tr!(
+                        "api.upload_still_processing",
+                        status = 200,
+                        state = "IN_PROGRESS"
+                    ),
+                    trs!("api.publish_not_attempted").to_string(),
+                    trs!("api.upload_do_not_reupload").to_string(),
+                    trs!("api.last_upload_state_caveat").to_string(),
+                ]
+            );
+        }
+
+        #[test]
+        fn 完了を確認できなければ知らない状態を示す() {
+            let r = response(200, r#"{"uploadState":"SOMETHING_NEW"}"#);
+
+            assert_eq!(
+                upload_notes(&r, UploadOutcome::Unconfirmed),
+                [
+                    tr!(
+                        "api.upload_not_confirmed",
+                        status = 200,
+                        state = "SOMETHING_NEW"
+                    ),
+                    trs!("api.publish_not_attempted").to_string(),
+                    trs!("api.upload_do_not_reupload").to_string(),
+                    trs!("api.last_upload_state_caveat").to_string(),
+                ]
+            );
+        }
+
+        #[test]
+        fn サーバーエラーの未確認は助言を公開しなかったことの後ろに足す() {
+            let r = response(503, "quota exceeded");
+
+            assert_eq!(
+                upload_notes(&r, UploadOutcome::Unconfirmed),
+                [
+                    tr!("api.upload_not_confirmed", status = 503, state = "-"),
+                    trs!("api.publish_not_attempted").to_string(),
+                    trs!("api.hint_rate_limited").to_string(),
+                    trs!("api.upload_do_not_reupload").to_string(),
+                    trs!("api.last_upload_state_caveat").to_string(),
+                ]
+            );
+        }
+    }
 }

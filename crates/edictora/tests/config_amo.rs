@@ -292,6 +292,234 @@ fn 期待値は正本ファイルの区間と画像のダイジェストを持�
     assert!(ctx.repo().is_dir());
 }
 
+/// 拒否の理由の文言を確かめる（表示言語は `cargo test` で ja に固定）。場所の表記は
+/// `amoAddons[N] (addon)`、ロケールの欄は `.<ロケール>`、スクリーンショットは `.screenshots[N]`
+mod messages {
+    use super::*;
+
+    const PLACE: &str = "amoAddons[1] (my-addon)";
+    const BLANK: &str = "空にできません（このツールは AMO の欄を空にしません。管理しない欄はキーごと書かないでください）";
+    const LIST_EMPTY: &str = "1 件以上指定してください（管理しないならキーごと書かないでください）";
+
+    fn message_of(name: &str, body: &str) -> String {
+        config_err(Ctx::new(name).parse(&addon_json(body)))
+    }
+
+    #[test]
+    fn addonの形が違えば指定した値を添える() {
+        let ctx = Ctx::new("config_amo_msg_addon");
+        let json = r#"{ "amoAddons": [ { "addon": "a b", "tags": ["a"] } ] }"#;
+        assert_eq!(
+            config_err(ctx.parse(json)),
+            "amoAddons[1]: addon には slug・GUID・数値 ID を指定してください（英数字と「-」「_」「.」「@」と波括弧だけ）: a b"
+        );
+    }
+
+    #[test]
+    fn addonが重複すれば2件目の場所と値を示す() {
+        let ctx = Ctx::new("config_amo_msg_dup");
+        let json = r#"{ "amoAddons": [ { "addon": "A-One", "tags": ["a"] }, { "addon": "a-one", "tags": ["b"] } ] }"#;
+        assert_eq!(
+            config_err(ctx.parse(json)),
+            "amoAddons[2]: addon が重複しています: a-one"
+        );
+    }
+
+    #[test]
+    fn 何も管理しないアドオンはその旨() {
+        let ctx = Ctx::new("config_amo_msg_nothing");
+        assert_eq!(
+            config_err(ctx.parse(r#"{ "amoAddons": [ { "addon": "a-one" } ] }"#)),
+            "amoAddons[1] (a-one): locales・categories・tags・screenshots・icon のどれか 1 つは指定してください"
+        );
+    }
+
+    #[test]
+    fn 欄を持たないロケールはロケールの場所つきで拒否する() {
+        assert_eq!(
+            message_of("config_amo_msg_locale", r#""locales": { "ja": {} }"#),
+            format!(
+                "{PLACE}.ja: name・summary・description・homepage・supportUrl・supportEmail・privacyPolicy のどれか 1 つは指定してください"
+            )
+        );
+    }
+
+    #[test]
+    fn 長すぎる名前と要約は上限の文字数を示す() {
+        assert_eq!(
+            message_of(
+                "config_amo_msg_name",
+                &format!(
+                    r#""locales": {{ "ja": {{ "name": "{}" }} }}"#,
+                    "あ".repeat(51)
+                )
+            ),
+            format!("{PLACE}.ja.name: 50 文字以内にしてください")
+        );
+        assert_eq!(
+            message_of(
+                "config_amo_msg_summary",
+                &format!(
+                    r#""locales": {{ "en-US": {{ "summary": "{}" }} }}"#,
+                    "a".repeat(251)
+                )
+            ),
+            format!("{PLACE}.en-US.summary: 250 文字以内にしてください")
+        );
+    }
+
+    #[test]
+    fn 空白だけの欄は欄名つきで拒否する() {
+        assert_eq!(
+            message_of(
+                "config_amo_msg_blank",
+                r#""locales": { "ja": { "name": "  " } }"#
+            ),
+            format!("{PLACE}.ja.name: {BLANK}")
+        );
+        assert_eq!(
+            message_of("config_amo_msg_blank_icon", r#""icon": """#),
+            format!("{PLACE}.icon: {BLANK}")
+        );
+    }
+
+    #[test]
+    fn メールアドレスの形が違えば値を添える() {
+        assert_eq!(
+            message_of(
+                "config_amo_msg_email",
+                r#""locales": { "ja": { "supportEmail": "not an email" } }"#
+            ),
+            format!("{PLACE}.ja.supportEmail: メールアドレスを指定してください: not an email")
+        );
+    }
+
+    #[test]
+    fn 正本の指定の不足はfileとセクションの組を示す() {
+        assert_eq!(
+            message_of(
+                "config_amo_msg_source_file",
+                r#""locales": { "ja": { "description": {} } }"#
+            ),
+            format!("{PLACE}.ja.description: file を指定してください")
+        );
+        assert_eq!(
+            message_of(
+                "config_amo_msg_source_sections",
+                r#""locales": { "ja": { "privacyPolicy": { "file": "PRIVACY.md", "sectionEnd": "^x$" } } }"#
+            ),
+            format!("{PLACE}.ja.privacyPolicy: sectionStart と sectionEnd は両方指定してください")
+        );
+    }
+
+    #[test]
+    fn 正本ファイルが無ければ欄の場所とパスを示す() {
+        let message = message_of(
+            "config_amo_msg_source_missing",
+            r#""locales": { "ja": { "description": { "file": "missing.md" } } }"#,
+        );
+        let prefix = format!("{PLACE}.ja.description: ファイルがありません: ");
+        let path = message.strip_prefix(&prefix).expect(&message);
+        assert!(path.ends_with("missing.md"), "{message}");
+    }
+
+    #[test]
+    fn アイコンが無ければアイコンの場所とパスを示す() {
+        let message = message_of(
+            "config_amo_msg_icon_missing",
+            r#""icon": "img/missing.png""#,
+        );
+        let prefix = format!("{PLACE}.icon: ファイルがありません: ");
+        let path = message.strip_prefix(&prefix).expect(&message);
+        assert!(path.ends_with("missing.png"), "{message}");
+    }
+
+    #[test]
+    fn 空の配列は欄名つきで拒否する() {
+        assert_eq!(
+            message_of("config_amo_msg_tags_empty", r#""tags": []"#),
+            format!("{PLACE}.tags: {LIST_EMPTY}")
+        );
+        assert_eq!(
+            message_of("config_amo_msg_shots_empty", r#""screenshots": []"#),
+            format!("{PLACE}.screenshots: {LIST_EMPTY}")
+        );
+    }
+
+    #[test]
+    fn 配列の空の要素は欄名つきで拒否する() {
+        assert_eq!(
+            message_of(
+                "config_amo_msg_categories_blank",
+                r#""categories": ["tabs", " "]"#
+            ),
+            format!("{PLACE}.categories: {BLANK}")
+        );
+    }
+
+    #[test]
+    fn 配列の重複は大文字小文字を区別せず_2つ目の値を示す() {
+        assert_eq!(
+            message_of(
+                "config_amo_msg_categories_dup",
+                r#""categories": ["tabs", "Tabs"]"#
+            ),
+            format!("{PLACE}.categories: 値が重複しています: Tabs")
+        );
+        assert_eq!(
+            message_of("config_amo_msg_tags_dup", r#""tags": ["a", "b", "a"]"#),
+            format!("{PLACE}.tags: 値が重複しています: a")
+        );
+    }
+
+    #[test]
+    fn スクリーンショットのfile未指定は何枚目かを示す() {
+        assert_eq!(
+            message_of(
+                "config_amo_msg_shot_nofile",
+                r#""screenshots": [ { "file": "img/1.png" }, { "caption": "x" } ]"#
+            ),
+            format!("{PLACE}.screenshots[2].file: file を指定してください")
+        );
+    }
+
+    #[test]
+    fn スクリーンショットのファイルが無ければ何枚目かとパスを示す() {
+        let message = message_of(
+            "config_amo_msg_shot_missing",
+            r#""screenshots": [ { "file": "img/1.png" }, { "file": "img/missing.png" } ]"#,
+        );
+        let prefix = format!("{PLACE}.screenshots[2].file: ファイルがありません: ");
+        let path = message.strip_prefix(&prefix).expect(&message);
+        assert!(path.ends_with("missing.png"), "{message}");
+    }
+
+    #[test]
+    fn キャプションの誤りは何枚目のどのロケールかを示す() {
+        assert_eq!(
+            message_of(
+                "config_amo_msg_caption_blank",
+                r#""screenshots": [ { "file": "img/1.png", "caption": " " } ]"#
+            ),
+            format!("{PLACE}.screenshots[1].caption: {BLANK}")
+        );
+        assert_eq!(
+            message_of(
+                "config_amo_msg_caption_locale_blank",
+                r#""screenshots": [ { "file": "img/1.png" }, { "file": "img/1.png", "caption": { "en-US": "" } } ]"#
+            ),
+            format!("{PLACE}.screenshots[2].caption.en-US: {BLANK}")
+        );
+        assert_eq!(
+            message_of(
+                "config_amo_msg_caption_empty_map",
+                r#""screenshots": [ { "file": "img/1.png", "caption": {} } ]"#
+            ),
+            format!("{PLACE}.screenshots[1].caption: {LIST_EMPTY}")
+        );
+    }
+}
+
 #[test]
 fn 区間が空になる正本とpngでない画像は期待値の段階で誤り() {
     let ctx = Ctx::new("config_amo_expected_errors");

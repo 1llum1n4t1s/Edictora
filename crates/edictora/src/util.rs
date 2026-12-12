@@ -613,6 +613,16 @@ mod tests {
         }
 
         #[test]
+        fn an_escaped_backslash_before_the_closing_quote() {
+            assert_eq!(strip(r#"["a\\",]"#), format!(r#"["a\\"{}]"#, blanks(1)));
+        }
+
+        #[test]
+        fn a_backslash_that_ends_the_text_inside_a_string() {
+            assert_eq!(strip(r#"["a\"#), r#"["a\"#);
+        }
+
+        #[test]
         fn a_trailing_comma_before_a_brace() {
             assert_eq!(strip(r#"{"a": 1,}"#), format!(r#"{{"a": 1{}}}"#, blanks(1)));
         }

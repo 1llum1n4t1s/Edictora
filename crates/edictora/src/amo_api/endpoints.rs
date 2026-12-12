@@ -85,7 +85,11 @@ impl AmoEndpoints {
         };
         if self.secure {
             let host = authority.to_ascii_lowercase();
-            let host_ok = host == PRODUCTION_HOST || host.ends_with(IMAGE_CDN_SUFFIX);
+            // CDN は「接尾辞の前に、空でないラベルだけが並ぶ」ホストに限る（`.cdn.mozilla.net` や `a..cdn.mozilla.net` は不可）
+            let cdn_ok = host.strip_suffix(IMAGE_CDN_SUFFIX).is_some_and(|labels| {
+                !labels.is_empty() && labels.split('.').all(|label| !label.is_empty())
+            });
+            let host_ok = host == PRODUCTION_HOST || cdn_ok;
             let plain = host
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
@@ -232,6 +236,128 @@ mod tests {
         assert!(e.image_target("http://127.0.0.1:4001/img/1.png").is_err());
         assert!(e.image_target("https://127.0.0.1:4000/img/1.png").is_err());
         assert!(e.image_target("http://localhost:4000/img/1.png").is_err());
+    }
+
+    const NOT_USABLE: &str = "not a usable image URL";
+
+    #[test]
+    fn 画像の接続先は検査したホストとパスとクエリをそのまま持つ() {
+        let t = AmoEndpoints::production()
+            .image_target("https://Addons.CDN.mozilla.net/a/b.png?x=1&y_2=a.b-c")
+            .unwrap();
+        assert_eq!(
+            t,
+            HttpTarget {
+                secure: true,
+                host: "addons.cdn.mozilla.net".to_string(),
+                port: 443,
+                path: "/a/b.png?x=1&y_2=a.b-c".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn 画像のurlは前後の空白を取ってから検査する() {
+        let t = AmoEndpoints::production()
+            .image_target("  https://addons.mozilla.org/a.png \n")
+            .unwrap();
+        assert_eq!(t.path, "/a.png");
+    }
+
+    #[test]
+    fn ループバックの画像の接続先は自分のホストとポートを持つ() {
+        let t = AmoEndpoints::loopback(4000)
+            .image_target("http://127.0.0.1:4000/img/1.png?v=2")
+            .unwrap();
+        assert_eq!(
+            t,
+            HttpTarget {
+                secure: false,
+                host: "127.0.0.1".to_string(),
+                port: 4000,
+                path: "/img/1.png?v=2".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn 画像のurlが使えない形なら理由にurlの先頭を添える() {
+        let e = AmoEndpoints::production();
+        for bad in [
+            "",
+            "https://addons.mozilla.org/a b.png",
+            "https://addons.mozilla.org/a\u{7}.png",
+            "https://addons.mozilla.org/a.png#x",
+            "https://addons.mozilla.org\\a.png",
+            "https://addons.mozilla.org",
+            "https://addons.mozilla.org/a/../b.png",
+            "https://addons.mozilla.org/a.png?x=%0d",
+            "https://addons.mozilla.org/a.png?x=1;y=2",
+        ] {
+            assert_eq!(
+                e.image_target(bad),
+                Err(format!("{NOT_USABLE}: {}", bad.trim())),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn 画像のurlの先頭が違えば_スキームの理由() {
+        let e = AmoEndpoints::production();
+        assert_eq!(
+            e.image_target("http://addons.mozilla.org/a.png"),
+            Err(
+                "the image URL does not use the expected scheme: http://addons.mozilla.org/a.png"
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            AmoEndpoints::loopback(4000).image_target("https://127.0.0.1:4000/a.png"),
+            Err(
+                "the image URL does not use the expected scheme: https://127.0.0.1:4000/a.png"
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn 画像のホストが許可されなければ_ホストの理由() {
+        let e = AmoEndpoints::production();
+        for bad in [
+            "https://evil.example/a.png",
+            "https://addons.mozilla.org.evil.example/a.png",
+            "https://evilcdn.mozilla.net/a.png",
+            "https://user@addons.mozilla.org/a.png",
+            "https://addons.mozilla.org:8443/a.png",
+            // 許可の接尾辞は満たすが、ホストに使えない文字を含む
+            "https://a_b.cdn.mozilla.net/x.png",
+            // 接尾辞の前に空のラベルがある
+            "https://.cdn.mozilla.net/x.png",
+            "https://a..cdn.mozilla.net/x.png",
+            "https://.a.cdn.mozilla.net/x.png",
+        ] {
+            assert_eq!(
+                e.image_target(bad),
+                Err(format!("the image host is not allowed: {bad}")),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            AmoEndpoints::loopback(4000).image_target("http://127.0.0.1:4001/a.png"),
+            Err("the image host is not allowed: http://127.0.0.1:4001/a.png".to_string())
+        );
+    }
+
+    #[test]
+    fn 画像のurlは理由に先頭の60文字だけを添える() {
+        let long = format!("https://addons.mozilla.org/{}.png#x", "あ".repeat(80));
+        let shown: String = long.chars().take(60).collect();
+        assert_eq!(shown.chars().count(), 60);
+        assert_eq!(
+            AmoEndpoints::production().image_target(&long),
+            Err(format!("{NOT_USABLE}: {shown}"))
+        );
     }
 
     #[test]

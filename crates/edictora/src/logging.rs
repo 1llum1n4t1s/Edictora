@@ -164,23 +164,27 @@ fn cleanup_old_log_files(directory: &Path) {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(stem) = name.strip_suffix(".log") else {
-            continue;
-        };
-        if !stem.starts_with(&format!("{FILE_PREFIX}_")) {
-            continue;
-        }
-        let parts: Vec<&str> = stem.split('_').collect();
-        if parts.len() < 2 {
-            continue;
-        }
-        if let Some(days) = parse_date(parts[1])
-            && days < cutoff
-        {
+        if is_expired_log_file(&name, cutoff) {
             // 使用中なら次回に回す
             let _ = std::fs::remove_file(entry.path());
         }
     }
+}
+
+/// 自アプリのログファイル名（`Edictora_yyyy-MM-dd.log`）で、日付が `cutoff`（1970-01-01 からの日数）より古いか。
+/// 自アプリのログでない名前・日付が読めない名前は、古くても対象にしない
+fn is_expired_log_file(name: &str, cutoff: i64) -> bool {
+    let Some(stem) = name.strip_suffix(".log") else {
+        return false;
+    };
+    if !stem.starts_with(&format!("{FILE_PREFIX}_")) {
+        return false;
+    }
+    let parts: Vec<&str> = stem.split('_').collect();
+    if parts.len() < 2 {
+        return false;
+    }
+    parse_date(parts[1]).is_some_and(|days| days < cutoff)
 }
 
 /// "yyyy-MM-dd" を日数にする
@@ -195,4 +199,180 @@ fn parse_date(s: &str) -> Option<i64> {
         return None;
     }
     Some(crate::util::days_from_civil(y, m, d))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    mod is_expired_log_file {
+        use super::*;
+
+        /// 基準の日（この日のログは残し、前の日のログから古い扱い）
+        fn cutoff() -> i64 {
+            crate::util::days_from_civil(2026, 12, 10)
+        }
+
+        fn expired(name: &str) -> bool {
+            is_expired_log_file(name, cutoff())
+        }
+
+        #[test]
+        fn a_log_the_day_before_the_cutoff() {
+            assert!(expired("Edictora_2026-12-09.log"));
+        }
+
+        #[test]
+        fn a_log_on_the_cutoff_day() {
+            assert!(!expired("Edictora_2026-12-10.log"));
+        }
+
+        #[test]
+        fn a_log_after_the_cutoff() {
+            assert!(!expired("Edictora_2026-12-11.log"));
+        }
+
+        #[test]
+        fn a_log_with_a_suffix_after_the_date() {
+            assert!(expired("Edictora_2000-01-01_extra.log"));
+        }
+
+        #[test]
+        fn a_file_that_is_not_a_log() {
+            assert!(!expired("Edictora_2000-01-01.txt"));
+        }
+
+        #[test]
+        fn a_log_of_another_app() {
+            assert!(!expired("Other_2000-01-01.log"));
+        }
+
+        #[test]
+        fn a_prefix_without_an_underscore() {
+            assert!(!expired("Edictora2000-01-01.log"));
+        }
+
+        #[test]
+        fn a_name_that_is_only_the_prefix() {
+            assert!(!expired("Edictora.log"));
+        }
+
+        #[test]
+        fn a_date_that_is_not_a_date() {
+            assert!(!expired("Edictora_yesterday.log"));
+        }
+
+        #[test]
+        fn a_month_of_one_digit() {
+            assert!(!expired("Edictora_2000-1-01.log"));
+        }
+
+        #[test]
+        fn a_date_with_a_fourth_part() {
+            assert!(!expired("Edictora_2000-01-01-02.log"));
+        }
+
+        #[test]
+        fn a_month_after_december() {
+            assert!(!expired("Edictora_2000-13-01.log"));
+        }
+
+        #[test]
+        fn a_day_after_the_thirty_first() {
+            assert!(!expired("Edictora_2000-01-32.log"));
+        }
+
+        #[test]
+        fn a_day_of_zero() {
+            assert!(!expired("Edictora_2000-01-00.log"));
+        }
+
+        #[test]
+        fn an_empty_name() {
+            assert!(!expired(""));
+        }
+    }
+
+    mod cleanup_old_log_files {
+        use super::*;
+
+        /// 一時フォルダーの下に作る作業フォルダー。値を手放すと中身ごと消す
+        struct Dir(PathBuf);
+
+        impl Dir {
+            fn new(name: &str) -> Dir {
+                let dir = std::env::temp_dir()
+                    .join("edictora-logging-unit")
+                    .join(format!("{}-{name}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&dir).expect("作業フォルダーを作れません");
+                Dir(dir)
+            }
+
+            fn touch(&self, name: &str) {
+                std::fs::write(self.0.join(name), "log").expect("ファイルを作れません");
+            }
+
+            fn names(&self) -> Vec<String> {
+                let mut names: Vec<String> = std::fs::read_dir(&self.0)
+                    .expect("読めません")
+                    .flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect();
+                names.sort();
+                names
+            }
+        }
+
+        impl Drop for Dir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+                if let Some(parent) = self.0.parent() {
+                    let _ = std::fs::remove_dir(parent);
+                }
+            }
+        }
+
+        #[test]
+        fn only_old_logs_of_this_app_are_removed() {
+            let dir = Dir::new("only-old-logs");
+            dir.touch("Edictora_2000-01-01.log");
+            dir.touch("Edictora_2999-01-01.log");
+            dir.touch("Other_2000-01-01.log");
+            dir.touch("notes.txt");
+
+            cleanup_old_log_files(&dir.0);
+
+            assert_eq!(
+                dir.names(),
+                vec![
+                    "Edictora_2999-01-01.log".to_string(),
+                    "Other_2000-01-01.log".to_string(),
+                    "notes.txt".to_string(),
+                ]
+            );
+        }
+
+        #[test]
+        fn running_it_twice() {
+            let dir = Dir::new("twice");
+            dir.touch("Edictora_2000-01-01.log");
+            dir.touch("Edictora_2999-01-01.log");
+            cleanup_old_log_files(&dir.0);
+
+            cleanup_old_log_files(&dir.0);
+
+            assert_eq!(dir.names(), vec!["Edictora_2999-01-01.log".to_string()]);
+        }
+
+        #[test]
+        fn a_folder_that_does_not_exist() {
+            let dir = Dir::new("missing");
+            let missing = dir.0.join("none");
+
+            cleanup_old_log_files(&missing);
+
+            assert!(!missing.exists());
+        }
+    }
 }

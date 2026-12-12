@@ -419,3 +419,141 @@ pub fn broadcast_environment_change() {
         );
     }
 }
+
+/// `query_string` の読み取りの確認。`write_string_value` は文字列型しか書けないので、型の違う値・NUL の無い値・
+/// 長さ 0 の値は、このモジュールの非公開の `RegKey` から Windows API で直接書いて用意する。
+/// 実際の HKCU には触れず、専用ハイブ（target/tmp の下）だけを使う
+#[cfg(test)]
+// テスト名に NUL・None などの英大文字を含めるため
+#[allow(non_snake_case)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use super::*;
+
+    const REG_DWORD: u32 = 4;
+
+    /// ハイブを置くフォルダー（手放すと消す。`Hive` のフィールドの宣言順で、ハイブを先に閉じる）
+    struct HiveDir(PathBuf);
+
+    impl Drop for HiveDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// 実行ごと・テストごとに別の専用ハイブの中のサブキー
+    struct Hive {
+        key: RegKey,
+        _dir: HiveDir,
+    }
+
+    fn private_hive() -> Hive {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("ワークスペースの根");
+        let dir = workspace.join("target").join("tmp").join(format!(
+            "edictora-registry-unit-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).expect("作業フォルダーを作れません");
+        let guard = HiveDir(dir);
+        let root =
+            RegKey::load_app_hive(&guard.0.join("user.hiv")).expect("専用ハイブを開けません");
+        let key = root.create_subkey("Test").expect("サブキーを作れません");
+        Hive { key, _dir: guard }
+    }
+
+    /// 型とバイト列をそのまま書く
+    fn set_raw(key: &RegKey, name: &str, kind: u32, data: &[u8]) {
+        let name = wide(name);
+        // SAFETY: name は NUL 終端、data は data.len() バイトの読み取り可能な領域
+        let status = unsafe {
+            RegSetValueExW(
+                key.handle,
+                name.as_ptr(),
+                0,
+                kind,
+                data.as_ptr(),
+                data.len() as u32,
+            )
+        };
+        assert_eq!(status, ERROR_SUCCESS);
+    }
+
+    fn utf16le(text: &str) -> Vec<u8> {
+        text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+    }
+
+    mod query_string {
+        use super::*;
+
+        #[test]
+        fn 文字列でない型の値はエラー() {
+            let hive = private_hive();
+            set_raw(&hive.key, "v", REG_DWORD, &7u32.to_le_bytes());
+
+            let result = hive.key.query_string("v");
+
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                "レジストリの値が文字列ではありません（型 4）"
+            );
+        }
+
+        #[test]
+        fn 末尾のNULが無い文字列() {
+            let hive = private_hive();
+            set_raw(&hive.key, "v", REG_SZ, &utf16le("ab"));
+
+            let result = hive.key.query_string("v");
+
+            assert_eq!(result.unwrap(), Some(("ab".to_string(), REG_SZ)));
+        }
+
+        #[test]
+        fn 途中にNULを含む文字列は最初のNULまで() {
+            let hive = private_hive();
+            set_raw(&hive.key, "v", REG_EXPAND_SZ, &utf16le("ab\0cd\0"));
+
+            let result = hive.key.query_string("v");
+
+            assert_eq!(result.unwrap(), Some(("ab".to_string(), REG_EXPAND_SZ)));
+        }
+
+        #[test]
+        fn 長さ0の文字列は空文字列() {
+            let hive = private_hive();
+            set_raw(&hive.key, "v", REG_SZ, &[]);
+
+            let result = hive.key.query_string("v");
+
+            assert_eq!(result.unwrap(), Some((String::new(), REG_SZ)));
+        }
+
+        #[test]
+        fn 奇数バイトの端数は捨てる() {
+            let hive = private_hive();
+            let mut data = utf16le("a");
+            data.push(0x41);
+            set_raw(&hive.key, "v", REG_SZ, &data);
+
+            let result = hive.key.query_string("v");
+
+            assert_eq!(result.unwrap(), Some(("a".to_string(), REG_SZ)));
+        }
+
+        #[test]
+        fn 値が無ければNone() {
+            let hive = private_hive();
+
+            let result = hive.key.query_string("missing");
+
+            assert_eq!(result.unwrap(), None);
+        }
+    }
+}

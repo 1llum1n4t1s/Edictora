@@ -524,6 +524,29 @@ mod authentication {
     }
 
     #[test]
+    fn 更新の適用中は終了コード1で通信しない() {
+        let fake = Fake::idle();
+        let dir = "api-flow-applying";
+        let held = edictora::update::lock::LockFile::try_acquire(
+            &test_paths(&work_dir(dir)).running_lock_path(),
+        )
+        .unwrap();
+
+        let r = run(dir, &fake, &["api", "status", "--item", ITEM]);
+        drop(held);
+
+        assert_eq!(
+            (r.code, r.out.as_str(), r.err.as_str()),
+            (
+                1,
+                "",
+                "エラー: edictora の更新を適用している最中です。少し待ってから実行し直してください。\n"
+            )
+        );
+        assert!(fake.api_requests().is_empty());
+    }
+
+    #[test]
     fn 送る前に中断されていれば終了コード130で通信しない() {
         let fake = Fake::idle();
         let cancel = CancelToken::new();

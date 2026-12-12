@@ -338,6 +338,26 @@ mod images_の誤り {
     }
 
     #[test]
+    fn 存在しないアイコンはiconの場所を示す() {
+        assert_eq!(
+            images_err(r#"{ "icon": "webstore/images/none.png" }"#),
+            format!(
+                "画像ファイルが存在しません: {}（{}.icon）",
+                image_path("", "none.png").display(),
+                images_place()
+            )
+        );
+    }
+
+    #[test]
+    fn 空のsmall_tileはsmall_tileの場所を示す() {
+        assert_eq!(
+            images_err(r#"{ "smallTile": "" }"#),
+            format!("画像のパスが空です（{}.smallTile）", images_place())
+        );
+    }
+
+    #[test]
     fn 存在しないフォルダー() {
         assert_eq!(
             images_err(r#"{ "globalScreenshots": { "dir": "webstore/images/none" } }"#),

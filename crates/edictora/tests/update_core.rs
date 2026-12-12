@@ -100,6 +100,7 @@ mod version_parse {
         プレリリースが空: "1.0.0-";
         プレリリースの識別子が空: "1.0.0-a..b";
         数字のプレリリース識別子の先頭が0: "1.0.0-01";
+        数字のプレリリース識別子がu64を超える: "1.0.0-18446744073709551616";
         プレリリースの識別子に下線: "1.0.0-alpha_1";
         プレリリースの識別子にASCII外の文字: "1.0.0-あ";
         ビルドメタデータが空: "1.0.0+";
@@ -577,6 +578,20 @@ mod parse_manifest_of {
     #[test]
     fn CDATAの中身は文字列として読む() {
         assert_eq!(id_of(&manifest_with_id("<id><![CDATA[A<B]]></id>")), "A<B");
+    }
+
+    #[test]
+    fn 空白だけのCDATAは文字列として数えない() {
+        assert_eq!(
+            parse_manifest(&manifest_with_id("<id><![CDATA[ ]]></id>")),
+            Err("マニフェストに id がありません".to_string())
+        );
+    }
+
+    #[test]
+    fn 要素の外のCDATAは無視する() {
+        let xml = format!("<![CDATA[x]]>{}", manifest_with_id("<id>A</id>"));
+        assert_eq!(id_of(&xml), "A");
     }
 
     #[test]

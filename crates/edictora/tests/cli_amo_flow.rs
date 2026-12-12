@@ -563,6 +563,60 @@ mod diff_and_pull {
     }
 
     #[test]
+    fn 更新の適用中は終了コード1で通信しない() {
+        let fake = Fake::start(|_| status_of(500, "{}"));
+        let dir = "amo-flow-applying";
+        let held = edictora::update::lock::LockFile::try_acquire(
+            &test_paths(&work_dir(dir)).running_lock_path(),
+        )
+        .unwrap();
+
+        let r = amo(dir, &fake, &name_config("x y"), &["diff"]);
+        drop(held);
+
+        assert_eq!(
+            (r.code, r.out.as_str(), r.err.as_str()),
+            (
+                1,
+                "",
+                "エラー: edictora の更新を適用している最中です。少し待ってから実行し直してください。\n"
+            )
+        );
+        assert!(fake.recorded().is_empty());
+    }
+
+    #[test]
+    fn 中断されていればpullもdiffも130で最後まで進まない() {
+        let fake = Fake::start(|_| status_of(500, "{}"));
+        for action in ["pull", "diff"] {
+            let name = format!("amo-flow-cancelled-{action}");
+            let dir = work_dir(&name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("config.json");
+            std::fs::write(&path, name_config("x y").to_string()).unwrap();
+            let args = ["amo", action, "--config", path.to_str().unwrap()];
+            let cancel = CancelToken::new();
+            cancel.cancel();
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let opener: &BrowserOpener = &no_browser;
+            let setup = setup(fake.port);
+
+            let code = CliApp::new(&mut out, &mut err, test_paths(&dir), opener)
+                .with_amo_api(&setup)
+                .run(&args, &cancel);
+
+            assert_eq!(code, 130, "{action}: {}", String::from_utf8_lossy(&err));
+            assert_eq!(
+                String::from_utf8_lossy(&err),
+                "アドオン my-addon を読み出しています…\n中断しました。\n",
+                "{action}"
+            );
+        }
+        assert!(fake.recorded().is_empty());
+    }
+
+    #[test]
     fn 読み取りの失敗は1() {
         let fake = Fake::start(|_| status_of(404, r#"{"detail":"not found"}"#));
 

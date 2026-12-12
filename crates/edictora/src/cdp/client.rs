@@ -295,7 +295,12 @@ fn wait_channel<T>(
         }
         let now = Instant::now();
         if now >= deadline {
-            return Err(WaitError::Timeout);
+            // 期限に着いても、すでに届いている値は捨てない（中断の判定は上で済んでいる）
+            return match rx.try_recv() {
+                Ok(v) => Ok(v),
+                Err(TryRecvError::Empty) => Err(WaitError::Timeout),
+                Err(TryRecvError::Disconnected) => Err(WaitError::Closed),
+            };
         }
         let slice = (deadline - now).min(Duration::from_millis(50));
         match rx.recv_timeout(slice) {
@@ -478,5 +483,115 @@ fn handle_message(text: &str, shared: &Shared) {
             // 受け手が居なくなった購読は片付ける
             subs.retain(|s| !(s.filter)(&event) || s.tx.send(event.clone()).is_ok());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LONG: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn 届いている値はすぐ返す() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(7).unwrap();
+
+        assert!(matches!(wait_channel(&rx, LONG, None), Ok(7)));
+    }
+
+    #[test]
+    fn 値が来ないまま期限が来たら時間切れ() {
+        let (_tx, rx) = mpsc::channel::<u8>();
+
+        let started = Instant::now();
+        let r = wait_channel(&rx, Duration::from_millis(80), None);
+
+        assert!(matches!(r, Err(WaitError::Timeout)));
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn 送り手が居なくなったら接続が閉じたとして返す() {
+        let (tx, rx) = mpsc::channel::<u8>();
+        drop(tx);
+
+        assert!(matches!(
+            wait_channel(&rx, LONG, None),
+            Err(WaitError::Closed)
+        ));
+    }
+
+    #[test]
+    fn 中断されていれば値が届いていても中断を先に返す() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(1).unwrap();
+        let cancel = CancelToken::new();
+        cancel.cancel();
+
+        assert!(matches!(
+            wait_channel(&rx, LONG, Some(&cancel)),
+            Err(WaitError::Cancelled)
+        ));
+    }
+
+    #[test]
+    fn 待っている間の中断にも気づく() {
+        let (_tx, rx) = mpsc::channel::<u8>();
+        let cancel = CancelToken::new();
+        let other = cancel.clone();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            other.cancel();
+        });
+
+        let started = Instant::now();
+        let r = wait_channel(&rx, LONG, Some(&cancel));
+        canceller.join().unwrap();
+
+        assert!(matches!(r, Err(WaitError::Cancelled)));
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn 待ち時間が0でも届いている値は返す() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(1).unwrap();
+
+        assert!(matches!(wait_channel(&rx, Duration::ZERO, None), Ok(1)));
+    }
+
+    #[test]
+    fn 待ち時間が0で何も届いていなければ時間切れ() {
+        let (_tx, rx) = mpsc::channel::<i32>();
+
+        assert!(matches!(
+            wait_channel(&rx, Duration::ZERO, None),
+            Err(WaitError::Timeout)
+        ));
+    }
+
+    #[test]
+    fn 待ち時間が0で送り手が閉じていれば切断() {
+        let (tx, rx) = mpsc::channel::<i32>();
+        drop(tx);
+
+        assert!(matches!(
+            wait_channel(&rx, Duration::ZERO, None),
+            Err(WaitError::Closed)
+        ));
+    }
+
+    #[test]
+    fn 待ち時間が0でも中断は届いている値より先() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(1).unwrap();
+        let cancel = CancelToken::new();
+        cancel.cancel();
+
+        assert!(matches!(
+            wait_channel(&rx, Duration::ZERO, Some(&cancel)),
+            Err(WaitError::Cancelled)
+        ));
     }
 }

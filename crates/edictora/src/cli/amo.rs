@@ -501,8 +501,769 @@ fn format_push(report: &PushReport) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
     use super::*;
+    use crate::amo::compare::test_support::{addon, locale};
+    use crate::amo::compare::{Comparison, Difference, NotComparable, ScreenshotPart, Target};
+    use crate::amo::services::{FetchedImage, Reading};
+    use crate::amo::snapshot::{fixtures, normalize_addon, normalize_policy};
     use crate::amo_api::AmoEnv;
+    use crate::config::TextSource;
+    use crate::config::amo::{AmoAddonConfig, AmoLocaleConfig};
+
+    /// 名前だけを持つロケールの設定
+    fn locale_config(code: &str) -> AmoLocaleConfig {
+        AmoLocaleConfig {
+            code: code.to_string(),
+            name: Some(format!("name {code}")),
+            summary: None,
+            description: None,
+            homepage: None,
+            support_url: None,
+            support_email: None,
+            privacy_policy: None,
+        }
+    }
+
+    fn addon_config(name: &str, locales: &[&str]) -> AmoAddonConfig {
+        AmoAddonConfig {
+            addon: name.to_string(),
+            base_directory: PathBuf::from("C:/repo"),
+            locales: locales.iter().map(|c| locale_config(c)).collect(),
+            categories: None,
+            tags: None,
+            screenshots: None,
+            icon: None,
+        }
+    }
+
+    fn config_of(addons: Vec<AmoAddonConfig>) -> EdictoraConfig {
+        EdictoraConfig {
+            source_path: PathBuf::from("C:/repo/config.json"),
+            profile_directory: PathBuf::from("C:/profile"),
+            chrome_path: None,
+            google_account: None,
+            items: Vec::new(),
+            amo_addons: addons,
+        }
+    }
+
+    fn command(addons: &[&str], locales: &[&str]) -> AmoCommand {
+        AmoCommand {
+            action: AmoAction::Diff,
+            addons: addons.iter().map(|a| a.to_string()).collect(),
+            locales: locales.iter().map(|l| l.to_string()).collect(),
+            config_path: None,
+            yes: false,
+        }
+    }
+
+    /// 選ばれたアドオンと、そのロケールのコードだけを取り出す
+    fn chosen(result: Result<Vec<ExpectedAddon>>) -> Vec<(String, Vec<String>)> {
+        result
+            .unwrap()
+            .into_iter()
+            .map(|a| (a.addon, a.locales.into_iter().map(|l| l.code).collect()))
+            .collect()
+    }
+
+    fn config_message(result: Result<Vec<ExpectedAddon>>) -> String {
+        match result {
+            Err(Error::Config(message)) => message,
+            other => panic!("設定の誤りになるはず: {other:?}"),
+        }
+    }
+
+    fn pair(addon: &str, locales: &[&str]) -> (String, Vec<String>) {
+        (
+            addon.to_string(),
+            locales.iter().map(|l| l.to_string()).collect(),
+        )
+    }
+
+    mod select_addons {
+        use super::*;
+
+        fn two_addons() -> EdictoraConfig {
+            config_of(vec![
+                addon_config("first-addon", &["en-US", "ja"]),
+                addon_config("second-addon", &["en-US"]),
+            ])
+        }
+
+        #[test]
+        fn a_config_without_addons() {
+            let result = select_addons(&config_of(Vec::new()), &command(&[], &[]));
+
+            assert_eq!(
+                config_message(result),
+                "設定ファイルに amoAddons がありません: C:/repo/config.json"
+            );
+        }
+
+        #[test]
+        fn no_options_selects_every_addon_in_config_order() {
+            let result = select_addons(&two_addons(), &command(&[], &[]));
+
+            assert_eq!(
+                chosen(result),
+                vec![
+                    pair("first-addon", &["en-US", "ja"]),
+                    pair("second-addon", &["en-US"])
+                ]
+            );
+        }
+
+        #[test]
+        fn an_item_written_in_other_case() {
+            let result = select_addons(&two_addons(), &command(&["SECOND-Addon"], &[]));
+
+            assert_eq!(chosen(result), vec![pair("second-addon", &["en-US"])]);
+        }
+
+        #[test]
+        fn items_are_selected_in_the_order_of_the_option() {
+            let result = select_addons(
+                &two_addons(),
+                &command(&["second-addon", "first-addon"], &[]),
+            );
+
+            assert_eq!(
+                chosen(result),
+                vec![
+                    pair("second-addon", &["en-US"]),
+                    pair("first-addon", &["en-US", "ja"])
+                ]
+            );
+        }
+
+        #[test]
+        fn an_item_that_is_not_in_the_config() {
+            let result = select_addons(&two_addons(), &command(&["first-addon", "other"], &[]));
+
+            assert_eq!(
+                config_message(result),
+                "設定ファイルにないアドオンです: other"
+            );
+        }
+
+        #[test]
+        fn a_locale_keeps_only_that_locale_of_each_addon_that_has_it() {
+            let result = select_addons(&two_addons(), &command(&[], &["JA"]));
+
+            assert_eq!(chosen(result), vec![pair("first-addon", &["ja"])]);
+        }
+
+        #[test]
+        fn several_locales_keep_the_config_order() {
+            let result = select_addons(&two_addons(), &command(&[], &["ja", "en-us"]));
+
+            assert_eq!(
+                chosen(result),
+                vec![
+                    pair("first-addon", &["en-US", "ja"]),
+                    pair("second-addon", &["en-US"])
+                ]
+            );
+        }
+
+        #[test]
+        fn a_locale_of_an_explicit_item_that_it_lacks() {
+            let result = select_addons(&two_addons(), &command(&["second-addon"], &["ja"]));
+
+            assert_eq!(
+                config_message(result),
+                "アドオン second-addon には、設定ファイルにロケール ja がありません"
+            );
+        }
+
+        #[test]
+        fn the_first_missing_locale_of_an_explicit_item_is_reported() {
+            let result = select_addons(
+                &two_addons(),
+                &command(&["second-addon"], &["en-US", "fr", "de"]),
+            );
+
+            assert_eq!(
+                config_message(result),
+                "アドオン second-addon には、設定ファイルにロケール fr がありません"
+            );
+        }
+
+        #[test]
+        fn a_locale_of_an_explicit_item_that_it_has() {
+            let result = select_addons(&two_addons(), &command(&["first-addon"], &["ja"]));
+
+            assert_eq!(chosen(result), vec![pair("first-addon", &["ja"])]);
+        }
+
+        #[test]
+        fn a_locale_that_no_addon_has() {
+            let result = select_addons(&two_addons(), &command(&[], &["fr", "de"]));
+
+            assert_eq!(
+                config_message(result),
+                "指定したロケールを持つアドオンが設定ファイルにありません: fr, de"
+            );
+        }
+
+        #[test]
+        fn a_locale_that_only_some_codes_of_the_option_match() {
+            let result = select_addons(&two_addons(), &command(&[], &["ja", "fr"]));
+
+            assert_eq!(chosen(result), vec![pair("first-addon", &["ja"])]);
+        }
+
+        #[test]
+        fn a_description_file_that_cannot_be_read() {
+            let mut broken = addon_config("first-addon", &["en-US"]);
+            broken.locales[0].description = Some(TextSource {
+                file_path: PathBuf::from("C:/no/such/dir/description.txt"),
+                section_start: None,
+                section_end: None,
+            });
+
+            let result = select_addons(&config_of(vec![broken]), &command(&[], &[]));
+
+            assert!(matches!(result, Err(Error::Config(_))), "{result:?}");
+        }
+    }
+
+    fn reading() -> Reading {
+        Reading {
+            snapshot: normalize_addon(&fixtures::addon_json()).unwrap(),
+            policy: None,
+        }
+    }
+
+    fn diff_result(comparison: Comparison) -> DiffResult {
+        DiffResult {
+            reading: reading(),
+            comparison,
+        }
+    }
+
+    fn name_target(code: &str) -> Target {
+        Target::Field {
+            locale: code.to_string(),
+            field: AmoField::Name,
+        }
+    }
+
+    mod format_diff {
+        use super::*;
+
+        #[test]
+        fn no_differences() {
+            let text = format_diff(&diff_result(Comparison::default()));
+
+            assert_eq!(text, "差分はありません");
+        }
+
+        #[test]
+        fn a_one_line_difference() {
+            let comparison = Comparison {
+                differences: vec![Difference {
+                    target: name_target("en-US"),
+                    expected: "New Name".to_string(),
+                    actual: "Old Name".to_string(),
+                }],
+                incomparable: Vec::new(),
+            };
+
+            let text = format_diff(&diff_result(comparison));
+
+            assert_eq!(text, "差分あり: [en-US] name\n- Old Name\n+ New Name");
+        }
+
+        #[test]
+        fn a_multi_line_difference_prefixes_every_line() {
+            let comparison = Comparison {
+                differences: vec![Difference {
+                    target: Target::Field {
+                        locale: "ja".to_string(),
+                        field: AmoField::Description,
+                    },
+                    expected: "c\nd\ne".to_string(),
+                    actual: "a\nb".to_string(),
+                }],
+                incomparable: Vec::new(),
+            };
+
+            let text = format_diff(&diff_result(comparison));
+
+            assert_eq!(text, "差分あり: [ja] description\n- a\n- b\n+ c\n+ d\n+ e");
+        }
+
+        #[test]
+        fn an_empty_current_value_has_no_minus_lines() {
+            let comparison = Comparison {
+                differences: vec![Difference {
+                    target: Target::Tags,
+                    expected: "notes, sync".to_string(),
+                    actual: String::new(),
+                }],
+                incomparable: Vec::new(),
+            };
+
+            let text = format_diff(&diff_result(comparison));
+
+            assert_eq!(text, "差分あり: tags\n+ notes, sync");
+        }
+
+        #[test]
+        fn an_incomparable_target() {
+            let comparison = Comparison {
+                differences: Vec::new(),
+                incomparable: vec![NotComparable {
+                    target: Target::Screenshot {
+                        index: 1,
+                        part: ScreenshotPart::Pixels,
+                    },
+                    reason: "remote image was not fetched".to_string(),
+                }],
+            };
+
+            let text = format_diff(&diff_result(comparison));
+
+            assert_eq!(
+                text,
+                "比較できません: screenshots[2].pixels: remote image was not fetched"
+            );
+        }
+
+        #[test]
+        fn differences_come_before_incomparable_targets() {
+            let comparison = Comparison {
+                differences: vec![
+                    Difference {
+                        target: name_target("en-US"),
+                        expected: "B".to_string(),
+                        actual: "A".to_string(),
+                    },
+                    Difference {
+                        target: Target::Categories,
+                        expected: "tabs".to_string(),
+                        actual: "bookmarks".to_string(),
+                    },
+                ],
+                incomparable: vec![NotComparable {
+                    target: Target::Icon,
+                    reason: "not a PNG".to_string(),
+                }],
+            };
+
+            let text = format_diff(&diff_result(comparison));
+
+            assert_eq!(
+                text,
+                "差分あり: [en-US] name\n- A\n+ B\n差分あり: categories\n- bookmarks\n+ tabs\n比較できません: icon: not a PNG"
+            );
+        }
+    }
+
+    fn image(width: u32, height: u32, digest: &str) -> std::result::Result<FetchedImage, String> {
+        Ok(FetchedImage {
+            width,
+            height,
+            digest: digest.to_string(),
+        })
+    }
+
+    fn pull_of(
+        reading: Reading,
+        images: Vec<(&str, std::result::Result<FetchedImage, String>)>,
+    ) -> PullResult {
+        PullResult {
+            reading,
+            images: images
+                .into_iter()
+                .map(|(url, image)| (url.to_string(), image))
+                .collect::<BTreeMap<_, _>>(),
+        }
+    }
+
+    const HEADER: &str = "sample-addon（状態: public、既定のロケール: en-US）";
+    const FIRST_PREVIEW: &str = "https://addons.example.test/user-media/previews/full/11.png";
+    const SECOND_PREVIEW: &str = "https://addons.example.test/user-media/previews/full/22.png";
+    const ICON: &str = "https://addons.example.test/user-media/addon_icons/123/123456-64.png";
+
+    mod format_pull {
+        use super::*;
+
+        #[test]
+        fn nothing_managed_shows_only_the_header() {
+            let expected = addon(vec![locale("en-US")]);
+
+            let (text, ok) = format_pull(&expected, &pull_of(reading(), Vec::new()));
+
+            assert_eq!(
+                (text.as_str(), ok),
+                (
+                    "sample-addon（状態: public、既定のロケール: en-US）\n",
+                    true
+                )
+            );
+        }
+
+        #[test]
+        fn short_fields_have_a_plain_heading_and_the_description_has_a_length() {
+            let mut en = locale("en-US");
+            en.name = Some("x".to_string());
+            en.summary = Some("x".to_string());
+            en.description = Some("x".to_string());
+            let expected = addon(vec![en]);
+
+            let (text, ok) = format_pull(&expected, &pull_of(reading(), Vec::new()));
+
+            assert_eq!(
+                text,
+                format!(
+                    "{HEADER}\n-- [en-US] name\nSample Addon\n-- [en-US] summary\nDoes a thing.\n-- [en-US] description（23 文字）\nLong text.\nSecond line.\n"
+                )
+            );
+            assert!(ok);
+        }
+
+        #[test]
+        fn fields_follow_the_fixed_order_for_each_locale() {
+            let mut en = locale("en-US");
+            en.homepage = Some("x".to_string());
+            en.support_url = Some("x".to_string());
+            en.support_email = Some("x".to_string());
+            en.name = Some("x".to_string());
+            let mut ja = locale("ja");
+            ja.summary = Some("x".to_string());
+            let expected = addon(vec![en, ja]);
+
+            let (text, _) = format_pull(&expected, &pull_of(reading(), Vec::new()));
+
+            assert_eq!(
+                text,
+                format!(
+                    "{HEADER}\n-- [en-US] name\nSample Addon\n-- [en-US] homepage\nhttps://example.com/\n-- [en-US] supportUrl\n\n-- [en-US] supportEmail\n\n-- [ja] summary\n何かをします。\n"
+                )
+            );
+        }
+
+        #[test]
+        fn a_locale_the_store_does_not_have_reads_as_empty() {
+            let mut fr = locale("fr");
+            fr.name = Some("x".to_string());
+            fr.description = Some("x".to_string());
+            let expected = addon(vec![fr]);
+
+            let (text, _) = format_pull(&expected, &pull_of(reading(), Vec::new()));
+
+            assert_eq!(
+                text,
+                format!("{HEADER}\n-- [fr] name\n\n-- [fr] description（0 文字）\n\n")
+            );
+        }
+
+        #[test]
+        fn a_locale_code_written_in_other_case_finds_the_value() {
+            let mut en = locale("en-us");
+            en.name = Some("x".to_string());
+            let expected = addon(vec![en]);
+
+            let (text, _) = format_pull(&expected, &pull_of(reading(), Vec::new()));
+
+            assert_eq!(text, format!("{HEADER}\n-- [en-us] name\nSample Addon\n"));
+        }
+
+        #[test]
+        fn the_length_is_counted_in_utf16_units_with_thousands_separators() {
+            let mut reading = reading();
+            reading
+                .snapshot
+                .description
+                .insert("en-US".to_string(), format!("{}😀", "a".repeat(1_233)));
+            let mut en = locale("en-US");
+            en.description = Some("x".to_string());
+            let expected = addon(vec![en]);
+
+            let (text, _) = format_pull(&expected, &pull_of(reading, Vec::new()));
+
+            assert!(
+                text.contains("-- [en-US] description（1,235 文字）\n"),
+                "{text}"
+            );
+        }
+
+        #[test]
+        fn the_privacy_policy_comes_from_the_policy_response() {
+            let mut reading = reading();
+            reading.policy = Some(normalize_policy(&fixtures::policy_json()).unwrap());
+            let mut ja = locale("ja");
+            ja.privacy_policy = Some("x".to_string());
+            let expected = addon(vec![ja]);
+
+            let (text, _) = format_pull(&expected, &pull_of(reading, Vec::new()));
+
+            assert_eq!(
+                text,
+                format!("{HEADER}\n-- [ja] privacyPolicy（8 文字）\n何も集めません。\n")
+            );
+        }
+
+        #[test]
+        fn a_privacy_policy_that_was_not_read_is_empty() {
+            let mut ja = locale("ja");
+            ja.privacy_policy = Some("x".to_string());
+            let expected = addon(vec![ja]);
+
+            let (text, _) = format_pull(&expected, &pull_of(reading(), Vec::new()));
+
+            assert_eq!(
+                text,
+                format!("{HEADER}\n-- [ja] privacyPolicy（0 文字）\n\n")
+            );
+        }
+
+        #[test]
+        fn categories_and_tags_are_joined_with_commas() {
+            let mut expected = addon(Vec::new());
+            expected.categories = Some(vec!["x".to_string()]);
+            expected.tags = Some(vec!["x".to_string()]);
+
+            let (text, _) = format_pull(&expected, &pull_of(reading(), Vec::new()));
+
+            assert_eq!(
+                text,
+                format!("{HEADER}\n-- categories\nbookmarks, tabs\n-- tags\nnotes, sync\n")
+            );
+        }
+
+        #[test]
+        fn screenshots_show_a_count_the_size_and_the_start_of_the_digest() {
+            let mut expected = addon(Vec::new());
+            expected.screenshots = Some(Vec::new());
+            let images = vec![
+                (FIRST_PREVIEW, image(1280, 800, "0123456789abcdef")),
+                (SECOND_PREVIEW, image(640, 400, "fedcba9876543210")),
+            ];
+
+            let (text, ok) = format_pull(&expected, &pull_of(reading(), images));
+
+            assert_eq!(
+                text,
+                format!(
+                    "{HEADER}\n-- スクリーンショット（2 枚）\n  1. 1280x800  0123456789ab  \n  2. 640x400  fedcba987654  [en-US] Second\n"
+                )
+            );
+            assert!(ok);
+        }
+
+        #[test]
+        fn a_digest_shorter_than_12_characters_is_shown_whole() {
+            let mut expected = addon(Vec::new());
+            expected.screenshots = Some(Vec::new());
+            let images = vec![
+                (FIRST_PREVIEW, image(1, 1, "abc")),
+                (SECOND_PREVIEW, image(1, 1, "")),
+            ];
+
+            let (text, _) = format_pull(&expected, &pull_of(reading(), images));
+
+            assert!(
+                text.contains("  1. 1x1  abc  \n  2. 1x1    [en-US] Second\n"),
+                "{text}"
+            );
+        }
+
+        #[test]
+        fn captions_are_listed_with_their_locales_separated_by_slashes() {
+            let mut reading = reading();
+            reading.snapshot.previews[0]
+                .caption
+                .insert("ja".to_string(), "日本語".to_string());
+            reading.snapshot.previews[0]
+                .caption
+                .insert("en-US".to_string(), "English".to_string());
+            let mut expected = addon(Vec::new());
+            expected.screenshots = Some(Vec::new());
+
+            let (text, _) = format_pull(&expected, &pull_of(reading, Vec::new()));
+
+            assert!(
+                text.contains("  1.   [en-US] English / [ja] 日本語\n"),
+                "{text}"
+            );
+        }
+
+        #[test]
+        fn a_screenshot_that_could_not_be_fetched_shows_the_reason_and_fails() {
+            let mut expected = addon(Vec::new());
+            expected.screenshots = Some(Vec::new());
+            let images = vec![
+                (FIRST_PREVIEW, Err("HTTP 404".to_string())),
+                (SECOND_PREVIEW, image(640, 400, "fedcba9876543210")),
+            ];
+
+            let (text, ok) = format_pull(&expected, &pull_of(reading(), images));
+
+            assert_eq!(
+                text,
+                format!(
+                    "{HEADER}\n-- スクリーンショット（2 枚）\n  1. エラー: HTTP 404  \n  2. 640x400  fedcba987654  [en-US] Second\n"
+                )
+            );
+            assert!(!ok);
+        }
+
+        #[test]
+        fn the_icon_shows_the_size_and_the_start_of_the_digest() {
+            let mut expected = addon(Vec::new());
+            expected.icon = Some(crate::amo::expected::ExpectedImage {
+                path: PathBuf::from("C:/repo/icon.png"),
+                width: 128,
+                height: 128,
+                digest: "x".to_string(),
+            });
+
+            let (text, ok) = format_pull(
+                &expected,
+                &pull_of(reading(), vec![(ICON, image(128, 128, "0123456789abcdef"))]),
+            );
+
+            assert_eq!(text, format!("{HEADER}\n-- icon\n128x128  0123456789ab\n"));
+            assert!(ok);
+        }
+
+        #[test]
+        fn an_icon_that_could_not_be_fetched_fails() {
+            let mut expected = addon(Vec::new());
+            expected.icon = Some(crate::amo::expected::ExpectedImage {
+                path: PathBuf::from("C:/repo/icon.png"),
+                width: 128,
+                height: 128,
+                digest: "x".to_string(),
+            });
+
+            let (text, ok) = format_pull(
+                &expected,
+                &pull_of(reading(), vec![(ICON, Err("not a PNG".to_string()))]),
+            );
+
+            assert_eq!(text, format!("{HEADER}\n-- icon\nエラー: not a PNG\n"));
+            assert!(!ok);
+        }
+
+        #[test]
+        fn an_icon_the_store_does_not_have_is_empty() {
+            let mut reading = reading();
+            reading.snapshot.icon_url = None;
+            let mut expected = addon(Vec::new());
+            expected.icon = Some(crate::amo::expected::ExpectedImage {
+                path: PathBuf::from("C:/repo/icon.png"),
+                width: 128,
+                height: 128,
+                digest: "x".to_string(),
+            });
+
+            let (text, ok) = format_pull(&expected, &pull_of(reading, Vec::new()));
+
+            assert_eq!(text, format!("{HEADER}\n-- icon\n\n"));
+            assert!(ok);
+        }
+
+        #[test]
+        fn images_are_not_shown_when_the_config_does_not_manage_them() {
+            let expected = addon(Vec::new());
+            let images = vec![(ICON, image(128, 128, "0123456789abcdef"))];
+
+            let (text, _) = format_pull(&expected, &pull_of(reading(), images));
+
+            assert_eq!(text, format!("{HEADER}\n"));
+        }
+    }
+
+    mod amo_error {
+        use super::*;
+        use crate::cli::BrowserOpener;
+        use crate::dashboard::browser::{DashboardBrowser, DashboardBrowserOptions};
+
+        const SECRET: &str = "0123456789abcdef0123456789abcdef";
+
+        fn no_browser(_: &DashboardBrowserOptions, _: &CancelToken) -> Result<DashboardBrowser> {
+            panic!("このテストでは Chrome を開いてはいけません");
+        }
+
+        /// (終了コード, 標準エラー)
+        fn report(error: Error) -> (i32, String) {
+            let credentials = AmoEnv {
+                jwt_issuer: Some("user:12345:678".to_string()),
+                jwt_secret: Some(SECRET.to_string()),
+            }
+            .credentials()
+            .unwrap();
+            let redactor = Redactor::new(&credentials);
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let opener: &BrowserOpener = &no_browser;
+            let code = {
+                let app = CliApp::new(
+                    &mut out,
+                    &mut err,
+                    crate::app_paths::AppPaths::new("unused", "unused"),
+                    opener,
+                );
+                app.amo_error("diff", &error, &redactor)
+            };
+            (code, String::from_utf8(err).unwrap())
+        }
+
+        #[test]
+        fn 中断は130() {
+            assert_eq!(
+                report(Error::Cancelled),
+                (130, "中断しました。\n".to_string())
+            );
+        }
+
+        #[test]
+        fn 設定と使い方の誤りは2() {
+            assert_eq!(
+                report(Error::Config("設定が変".to_string())),
+                (2, "エラー: 設定が変\n".to_string())
+            );
+            assert_eq!(
+                report(Error::Usage("使い方が変".to_string())),
+                (2, "エラー: 使い方が変\n".to_string())
+            );
+        }
+
+        #[test]
+        fn 書き込みの中止は4() {
+            assert_eq!(
+                report(Error::WriteBlocked("公開中ではありません".to_string())),
+                (4, "中止: 公開中ではありません\n".to_string())
+            );
+        }
+
+        #[test]
+        fn 結果不明は6で_diffでの確認を案内する() {
+            assert_eq!(
+                report(Error::OutcomeUnknown("応答がありません".to_string())),
+                (
+                    6,
+                    "エラー: 応答がありません\n結果が不明、または一部だけ反映された可能性があります。書き込みは再試行しません。もう一度 push する前に amo diff で反映の状況を確認してください\n"
+                        .to_string()
+                )
+            );
+        }
+
+        #[test]
+        fn その他は1で秘密値を伏せる() {
+            assert_eq!(
+                report(Error::Api(format!("拒否されました {SECRET}"))),
+                (1, "エラー: 拒否されました <secret>\n".to_string())
+            );
+        }
+    }
 
     #[test]
     fn 秘密値とjwtの形を伏せる() {

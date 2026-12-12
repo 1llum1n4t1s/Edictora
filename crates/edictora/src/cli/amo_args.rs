@@ -261,6 +261,295 @@ mod tests {
         usage(&["push", "--item=--yes"]);
     }
 
+    /// 使い方の誤りのメッセージ（表示言語は ja 固定）
+    fn message(args: &[&str]) -> String {
+        match parse(args) {
+            Err(Error::Usage(m)) => m,
+            other => panic!("使い方の誤りになるはず: {args:?} → {other:?}"),
+        }
+    }
+
+    mod parse {
+        use super::*;
+
+        #[test]
+        fn a_bare_diff() {
+            assert_eq!(
+                parse(&["diff"]).unwrap(),
+                AmoParse::Command(AmoCommand {
+                    action: AmoAction::Diff,
+                    addons: Vec::new(),
+                    locales: Vec::new(),
+                    config_path: None,
+                    yes: false,
+                })
+            );
+        }
+
+        #[test]
+        fn a_push_with_every_option() {
+            let parsed = parse(&[
+                "push",
+                "--item",
+                "my-addon",
+                "--locale=ja",
+                "--config",
+                "C:/repo/config.json",
+                "--yes",
+            ])
+            .unwrap();
+
+            assert_eq!(
+                parsed,
+                AmoParse::Command(AmoCommand {
+                    action: AmoAction::Push,
+                    addons: vec!["my-addon".to_string()],
+                    locales: vec!["ja".to_string()],
+                    config_path: Some("C:/repo/config.json".to_string()),
+                    yes: true,
+                })
+            );
+        }
+
+        #[test]
+        fn the_action_and_option_names_ignore_case() {
+            let parsed = parse(&[
+                "PULL",
+                "--ITEM",
+                "My-Addon",
+                "--LOCALE=JA",
+                "--Config=c.json",
+            ]);
+
+            assert_eq!(
+                parsed.unwrap(),
+                AmoParse::Command(AmoCommand {
+                    action: AmoAction::Pull,
+                    addons: vec!["My-Addon".to_string()],
+                    locales: vec!["JA".to_string()],
+                    config_path: Some("c.json".to_string()),
+                    yes: false,
+                })
+            );
+        }
+
+        #[test]
+        fn a_value_is_trimmed_for_an_item_and_a_locale() {
+            let parsed = command(&["diff", "--item", " my-addon ", "--locale", " pt_BR "]);
+
+            assert_eq!(
+                (parsed.addons, parsed.locales),
+                (vec!["my-addon".to_string()], vec!["pt-BR".to_string()])
+            );
+        }
+
+        #[test]
+        fn repeated_items_and_locales_keep_the_first_spelling() {
+            let parsed = command(&[
+                "diff", "--item", "Abc", "--item", "ABC", "--locale", "pt_BR", "--locale", "PT-br",
+            ]);
+
+            assert_eq!(
+                (parsed.addons, parsed.locales),
+                (vec!["Abc".to_string()], vec!["pt-BR".to_string()])
+            );
+        }
+
+        #[test]
+        fn a_value_with_an_equals_sign_is_split_at_the_first_one() {
+            let parsed = command(&["diff", "--config=a=b.json"]);
+
+            assert_eq!(parsed.config_path, Some("a=b.json".to_string()));
+        }
+
+        #[test]
+        fn a_value_may_follow_in_the_next_argument_or_after_an_equals_sign() {
+            let parsed = command(&["diff", "--item", "a", "--item=b"]);
+
+            assert_eq!(parsed.addons, ["a", "b"]);
+        }
+
+        #[test]
+        fn help_in_any_spelling() {
+            for word in ["help", "--help", "-h", "/?"] {
+                assert_eq!(parse(&["diff", word]).unwrap(), AmoParse::Help, "{word}");
+            }
+        }
+
+        #[test]
+        fn version_in_any_spelling() {
+            for word in ["version", "--version", "-v"] {
+                assert_eq!(parse(&["diff", word]).unwrap(), AmoParse::Version, "{word}");
+            }
+        }
+
+        #[test]
+        fn help_wins_over_version() {
+            assert_eq!(parse(&["--version", "--help"]).unwrap(), AmoParse::Help);
+        }
+
+        #[test]
+        fn help_is_found_before_the_action_is_checked() {
+            assert_eq!(parse(&["upload", "--help"]).unwrap(), AmoParse::Help);
+            assert_eq!(parse(&["--help"]).unwrap(), AmoParse::Help);
+        }
+
+        #[test]
+        fn help_is_found_before_the_other_errors() {
+            assert_eq!(
+                parse(&["push", "--item", "a b", "--help"]).unwrap(),
+                AmoParse::Help
+            );
+        }
+
+        #[test]
+        fn help_in_the_value_of_an_option_is_not_help() {
+            assert_eq!(
+                message(&["diff", "--item", "--help"]),
+                "--item の値がありません"
+            );
+        }
+
+        #[test]
+        fn no_action() {
+            assert_eq!(
+                message(&[]),
+                "操作を指定してください: pull・diff・push（使い方は --help）"
+            );
+        }
+
+        #[test]
+        fn an_unknown_action() {
+            assert_eq!(
+                message(&["upload"]),
+                "操作を指定してください: pull・diff・push（使い方は --help）"
+            );
+        }
+
+        #[test]
+        fn an_extra_word() {
+            assert_eq!(message(&["diff", "extra"]), "余分な引数です: extra");
+        }
+
+        #[test]
+        fn a_single_hyphen_word() {
+            assert_eq!(message(&["diff", "-x"]), "余分な引数です: -x");
+        }
+
+        #[test]
+        fn an_option_the_action_does_not_have() {
+            assert_eq!(
+                message(&["diff", "--only", "text"]),
+                "amo diff では --only は使えません（--help で使い方を表示）"
+            );
+        }
+
+        #[test]
+        fn yes_for_a_read_action() {
+            assert_eq!(
+                message(&["pull", "--yes"]),
+                "amo pull では --yes は使えません（--help で使い方を表示）"
+            );
+        }
+
+        #[test]
+        fn the_name_in_an_unusable_option_is_lowercase() {
+            assert_eq!(
+                message(&["diff", "--Show-Browser"]),
+                "amo diff では --show-browser は使えません（--help で使い方を表示）"
+            );
+        }
+
+        #[test]
+        fn yes_with_a_value() {
+            assert_eq!(
+                message(&["push", "--item", "a", "--yes=1"]),
+                "--yes は値を取りません"
+            );
+        }
+
+        #[test]
+        fn an_option_without_a_value_at_the_end() {
+            assert_eq!(message(&["diff", "--item"]), "--item の値がありません");
+        }
+
+        #[test]
+        fn an_option_followed_by_another_option() {
+            assert_eq!(
+                message(&["diff", "--item", "--locale", "ja"]),
+                "--item の値がありません"
+            );
+        }
+
+        #[test]
+        fn an_empty_value() {
+            assert_eq!(message(&["diff", "--item="]), "--item の値が空です");
+        }
+
+        #[test]
+        fn a_blank_value() {
+            assert_eq!(
+                message(&["diff", "--config", "  "]),
+                "--config の値が空です"
+            );
+        }
+
+        #[test]
+        fn an_item_that_is_not_an_addon() {
+            assert_eq!(
+                message(&["diff", "--item", "a b"]),
+                "--item にはアドオンの slug・GUID・数値 ID を指定してください: a b"
+            );
+        }
+
+        #[test]
+        fn an_invalid_locale() {
+            assert_eq!(
+                message(&["diff", "--locale", "!!"]),
+                "--locale のロケールコードが正しくありません: !!"
+            );
+        }
+
+        #[test]
+        fn a_config_given_twice() {
+            assert_eq!(
+                message(&["diff", "--config", "a", "--config=b"]),
+                "--config が 2 回指定されています"
+            );
+        }
+
+        #[test]
+        fn a_push_without_an_item() {
+            assert_eq!(
+                message(&["push", "--yes"]),
+                "amo push には --item をちょうど 1 つ指定してください"
+            );
+        }
+
+        #[test]
+        fn a_push_with_two_items() {
+            assert_eq!(
+                message(&["push", "--item", "a", "--item", "b", "--yes"]),
+                "amo push には --item をちょうど 1 つ指定してください"
+            );
+        }
+
+        #[test]
+        fn a_push_with_the_same_item_twice_counts_once() {
+            let parsed = command(&["push", "--item", "a", "--item", "A", "--yes"]);
+
+            assert_eq!(parsed.addons, ["a"]);
+        }
+
+        #[test]
+        fn a_push_without_yes() {
+            assert_eq!(
+                message(&["push", "--item", "a"]),
+                "amo push は AMO へ書き込むため --yes が必要です"
+            );
+        }
+    }
+
     #[test]
     fn helpとversionは値の位置では効かない() {
         assert_eq!(parse(&["push", "--help"]).unwrap(), AmoParse::Help);

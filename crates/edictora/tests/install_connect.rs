@@ -835,6 +835,80 @@ fn plan_は未完了のクライアントをモードに応じて判定してか
     );
 }
 
+#[test]
+fn plan_は省いたものをdirectでもCLIが無ければ登録しない() {
+    let exe = Path::new(r"C:\A\Edictora\current\edictora.exe");
+    let skipped = state_with_skipped(
+        exe,
+        &[],
+        &[
+            (Client::Claude, SkipReason::Toolport),
+            (Client::Codex, SkipReason::Toolport),
+        ],
+    );
+
+    let actions = plan(&skipped, exe, Mode::Direct, |_| false, |_| served()).map(|p| p.actions);
+
+    assert_eq!(actions, None);
+}
+
+#[test]
+fn plan_は未完了のものをdirectでもCLIが無ければ登録しない() {
+    let exe = Path::new(r"C:\A\Edictora\current\edictora.exe");
+    let unfinished = state_of(exe, &[]);
+
+    let actions = plan(&unfinished, exe, Mode::Direct, |_| false, |_| served()).map(|p| p.actions);
+
+    assert_eq!(actions, None);
+}
+
+#[test]
+fn plan_はoffで省いたものをautoに戻しても_提供中でなくCLIが無ければ何もしない() {
+    let exe = Path::new(r"C:\A\Edictora\current\edictora.exe");
+    let skipped_off = state_with_skipped(
+        exe,
+        &[],
+        &[
+            (Client::Claude, SkipReason::Off),
+            (Client::Codex, SkipReason::Off),
+        ],
+    );
+
+    let actions = plan(
+        &skipped_off,
+        exe,
+        Mode::Auto,
+        |_| false,
+        |_| Detection::NotServed,
+    )
+    .map(|p| p.actions);
+
+    assert_eq!(actions, None);
+}
+
+#[test]
+fn plan_はoffで省いたものをautoに戻すと_提供中ならCLIが無くても省く記録に変える() {
+    let exe = Path::new(r"C:\A\Edictora\current\edictora.exe");
+    let skipped_off = state_with_skipped(
+        exe,
+        &[],
+        &[
+            (Client::Claude, SkipReason::Off),
+            (Client::Codex, SkipReason::Off),
+        ],
+    );
+
+    let actions = plan(&skipped_off, exe, Mode::Auto, |_| false, |_| served()).map(|p| p.actions);
+
+    assert_eq!(
+        actions,
+        Some(vec![
+            (Client::Claude, Action::Skip(SkipReason::Toolport)),
+            (Client::Codex, Action::Skip(SkipReason::Toolport)),
+        ])
+    );
+}
+
 /// 自分以外の実行ファイルでの提供
 fn served_elsewhere() -> Detection {
     Detection::ServedElsewhere {

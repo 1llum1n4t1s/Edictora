@@ -716,6 +716,25 @@ mod ensure_package_of {
     }
 
     #[test]
+    fn 一致しない既存のパッケージを消せない() {
+        let dir = fresh_dir("update-ensure-undeletable");
+        let packages = dir.join("packages");
+        // パッケージの場所にフォルダーがあると、検証に通らず、ファイルとしても消せない
+        let blocked = packages.join(NEW_PACKAGE);
+        std::fs::create_dir_all(&blocked).unwrap();
+
+        let message = error_of(&packages);
+
+        assert!(
+            message.starts_with(&format!(
+                "一致しないパッケージを消せません（{}）: ",
+                blocked.display()
+            )),
+            "{message}"
+        );
+    }
+
+    #[test]
     fn 別の処理がダウンロード中のロックを持っていれば使用中() {
         let dir = fresh_dir("update-ensure-busy");
         let packages = dir.join("packages");

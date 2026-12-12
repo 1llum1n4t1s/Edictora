@@ -100,3 +100,84 @@ fn run_更新の適用中はプロファイルのロックより先に止まる(
     // プロファイルのロックファイルは作っていない
     assert!(!lock_path_of(&dir).exists());
 }
+
+/// diff を実行し、ブラウザを開く関数が指定の誤りを返したときの (終了コード, 標準出力, 標準エラー) を返す
+fn run_diff_with_open_error(dir: &Path, error: Error) -> (i32, String, String) {
+    let config = write_config(dir);
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let error = RefCell::new(Some(error));
+    let opener =
+        |_: &DashboardBrowserOptions, _: &CancelToken| -> edictora::Result<DashboardBrowser> {
+            Err(error.borrow_mut().take().unwrap())
+        };
+    let code = CliApp::new(&mut out, &mut err, test_paths(dir), &opener)
+        .run(&["diff", "--config", &config], &CancelToken::new());
+    (
+        code,
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(err).unwrap(),
+    )
+}
+
+#[test]
+fn run_ブラウザ操作の中断は終了コード130() {
+    let dir = Scratch::new("cli-exit-cancelled");
+    let result = run_diff_with_open_error(&dir, Error::Cancelled);
+    assert_eq!(result, (130, String::new(), "中断しました。\n".to_string()));
+}
+
+#[test]
+fn run_ログインが要るときは終了コード5() {
+    let dir = Scratch::new("cli-exit-login");
+    let result = run_diff_with_open_error(&dir, Error::LoginRequired);
+    assert_eq!(
+        result,
+        (
+            5,
+            String::new(),
+            "エラー: ダッシュボードにログインしていません。先に login を実行し、開いた Chrome で Google にログインしてください。\n"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn run_書き込みの中止は終了コード4でpublisherIdを伏せる() {
+    let dir = Scratch::new("cli-exit-blocked");
+    let result = run_diff_with_open_error(
+        &dir,
+        Error::WriteBlocked(
+            "https://chrome.google.com/webstore/devconsole/0123-abcd/item/edit".to_string(),
+        ),
+    );
+    assert_eq!(
+        result,
+        (
+            4,
+            String::new(),
+            "中止: https://chrome.google.com/webstore/devconsole/<publisher>/item/edit\n"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn run_その他の失敗は終了コード1でpublisherIdを伏せる() {
+    let dir = Scratch::new("cli-exit-failure");
+    let result = run_diff_with_open_error(
+        &dir,
+        Error::Dashboard(
+            "開けません https://chrome.google.com/webstore/devconsole/0123-abcd/x".to_string(),
+        ),
+    );
+    assert_eq!(
+        result,
+        (
+            1,
+            String::new(),
+            "エラー: 開けません https://chrome.google.com/webstore/devconsole/<publisher>/x\n"
+                .to_string()
+        )
+    );
+}

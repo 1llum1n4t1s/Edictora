@@ -186,6 +186,54 @@ fn 宣言の長さを超えて届いた分は本文に含めない() {
 }
 
 #[test]
+fn ヘッダー名と値の大文字小文字は区別しない() {
+    let body = VERSION.replace("{PORT}", "9222");
+    let chunked = format!("{:x}\r\n{body}\r\n0\r\n\r\n", body.len());
+    let (port, release, server) = serve_raw(json_response(
+        "transfer-encoding: Chunked\r\n",
+        chunked.as_bytes(),
+    ));
+    drop(release);
+    let ws = probe(port, "/devtools/browser/abc-123");
+    server.join().unwrap();
+    assert_eq!(
+        ws,
+        Some("ws://127.0.0.1:9222/devtools/browser/abc-123".to_string())
+    );
+
+    let (port, release, server) = serve_raw(json_response(
+        &format!("CONTENT-LENGTH: {}\r\n", body.len()),
+        body.as_bytes(),
+    ));
+    let started = std::time::Instant::now();
+    let ws = probe(port, "/devtools/browser/abc-123");
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    drop(release);
+    server.join().unwrap();
+    assert_eq!(
+        ws,
+        Some("ws://127.0.0.1:9222/devtools/browser/abc-123".to_string())
+    );
+}
+
+#[test]
+fn 長さの宣言が無く閉じもしない大きな応答は1mibで読むのをやめる() {
+    // 受け取った分はすでに有効な JSON（末尾は空白）。上限が無ければ読み取りの期限（3 秒）まで待つ
+    let mut body = VERSION.replace("{PORT}", "9222").into_bytes();
+    body.resize(1024 * 1024 + 4096, b' ');
+    let (port, release, server) = serve_raw(json_response("", &body));
+    let started = std::time::Instant::now();
+    let ws = probe(port, "/devtools/browser/abc-123");
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    drop(release);
+    server.join().unwrap();
+    assert_eq!(
+        ws,
+        Some("ws://127.0.0.1:9222/devtools/browser/abc-123".to_string())
+    );
+}
+
+#[test]
 fn 壊れたチャンク形式はnone() {
     let (port, release, server) = serve_raw(json_response(
         "Transfer-Encoding: chunked\r\n",

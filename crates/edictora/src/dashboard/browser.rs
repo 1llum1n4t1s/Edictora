@@ -298,21 +298,7 @@ impl DashboardBrowser {
 
     /// ブラウザ全体の接続から、全タブの URL を見る（タブには接続しない）
     fn scan_targets(&self, cancel: &CancelToken) -> Result<(Option<String>, bool)> {
-        let mut dashboard = None;
-        let mut login = false;
-        for t in self.target_infos(cancel)? {
-            if t.get("type").and_then(Value::as_str) != Some("page") {
-                continue;
-            }
-            let url = t.get("url").and_then(Value::as_str);
-            if dashboard.is_none() && urls::try_parse_publisher_id(url).is_some() {
-                dashboard = url.map(str::to_string);
-            }
-            if urls::is_login_page(url) {
-                login = true;
-            }
-        }
-        Ok((dashboard, login))
+        Ok(scan_target_urls(&self.target_infos(cancel)?))
     }
 
     fn find_dashboard_url(&self, cancel: &CancelToken) -> Result<Option<String>> {
@@ -376,24 +362,8 @@ impl DashboardBrowser {
     /// 操作に使うタブを選ぶ。ダッシュボードを開いているタブがあればそれを、なければ通常のタブを使う。
     /// タブが 1 つも無ければ新しく作る
     fn pick_page_target(&self, cancel: &CancelToken) -> Result<String> {
-        let mut fallback: Option<String> = None;
-        for t in self.target_infos(cancel)? {
-            if t.get("type").and_then(Value::as_str) != Some("page") {
-                continue;
-            }
-            let Some(id) = t.get("targetId").and_then(Value::as_str) else {
-                continue;
-            };
-            let url = t.get("url").and_then(Value::as_str).unwrap_or("");
-            if starts_with_ic(url, urls::ROOT) {
-                return Ok(id.to_string());
-            }
-            if !starts_with_ic(url, "devtools://") && fallback.is_none() {
-                fallback = Some(id.to_string());
-            }
-        }
-        if let Some(f) = fallback {
-            return Ok(f);
+        if let Some(id) = choose_page_target(&self.target_infos(cancel)?) {
+            return Ok(id);
         }
         let created = self.browser_send(
             "Target.createTarget",
@@ -432,5 +402,232 @@ impl DashboardBrowser {
 impl Drop for DashboardBrowser {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+/// 全タブの情報（`Target.getTargets` の `targetInfos`）から、ログイン待ちの判断材料を取り出す（純粋関数）。
+/// 戻り値は（publisherId 付きのダッシュボードの URL のうち最初のもの, ログイン画面のタブがあるか）。
+/// `type` が `page` のタブだけを見る（拡張機能・サービスワーカーなどは数えない）
+fn scan_target_urls(targets: &[Value]) -> (Option<String>, bool) {
+    let mut dashboard = None;
+    let mut login = false;
+    for t in targets {
+        if t.get("type").and_then(Value::as_str) != Some("page") {
+            continue;
+        }
+        let url = t.get("url").and_then(Value::as_str);
+        if dashboard.is_none() && urls::try_parse_publisher_id(url).is_some() {
+            dashboard = url.map(str::to_string);
+        }
+        if urls::is_login_page(url) {
+            login = true;
+        }
+    }
+    (dashboard, login)
+}
+
+/// 全タブの情報から、操作に使うタブの `targetId` を選ぶ（純粋関数）。ダッシュボードの入口を開いているタブがあれば
+/// それ、なければ最初の通常のタブ（`devtools://` のタブは除く）。どちらも無ければ `None`（呼び出し側が新しく作る）。
+/// `type` が `page` で `targetId` があるタブだけを見る
+fn choose_page_target(targets: &[Value]) -> Option<String> {
+    let mut fallback: Option<String> = None;
+    for t in targets {
+        if t.get("type").and_then(Value::as_str) != Some("page") {
+            continue;
+        }
+        let Some(id) = t.get("targetId").and_then(Value::as_str) else {
+            continue;
+        };
+        let url = t.get("url").and_then(Value::as_str).unwrap_or("");
+        if starts_with_ic(url, urls::ROOT) {
+            return Some(id.to_string());
+        }
+        if !starts_with_ic(url, "devtools://") && fallback.is_none() {
+            fallback = Some(id.to_string());
+        }
+    }
+    fallback
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 全タブの情報の 1 件
+    fn target(kind: &str, id: &str, url: &str) -> Value {
+        json!({ "type": kind, "targetId": id, "url": url })
+    }
+
+    /// 架空の publisherId を持つダッシュボードの URL
+    fn dashboard(rest: &str) -> String {
+        format!(
+            "https://chrome.google.com/webstore/devconsole/00000000-1111-2222-3333-444444444444{rest}"
+        )
+    }
+
+    mod scan_target_urls {
+        use super::*;
+
+        #[test]
+        fn no_tabs() {
+            assert_eq!(scan_target_urls(&[]), (None, false));
+        }
+
+        #[test]
+        fn a_dashboard_tab() {
+            let url = dashboard("/abc/edit");
+            let targets = [target("page", "T1", &url)];
+            assert_eq!(scan_target_urls(&targets), (Some(url), false));
+        }
+
+        #[test]
+        fn a_login_tab() {
+            let targets = [target("page", "T1", "https://accounts.google.com/signin")];
+            assert_eq!(scan_target_urls(&targets), (None, true));
+        }
+
+        #[test]
+        fn a_dashboard_tab_and_a_login_tab() {
+            let url = dashboard("");
+            let targets = [
+                target("page", "T1", "https://accounts.google.com/signin"),
+                target("page", "T2", &url),
+            ];
+            assert_eq!(scan_target_urls(&targets), (Some(url), true));
+        }
+
+        #[test]
+        fn two_dashboard_tabs_report_the_first() {
+            let first = dashboard("/first");
+            let second = dashboard("/second");
+            let targets = [target("page", "T1", &first), target("page", "T2", &second)];
+            assert_eq!(scan_target_urls(&targets), (Some(first), false));
+        }
+
+        #[test]
+        fn the_dashboard_entrance_without_a_publisher_id() {
+            let targets = [target("page", "T1", urls::ROOT)];
+            assert_eq!(scan_target_urls(&targets), (None, false));
+        }
+
+        #[test]
+        fn a_dashboard_url_in_a_tab_that_is_not_a_page() {
+            let url = dashboard("/abc/edit");
+            let targets = [
+                target("service_worker", "T1", &url),
+                target(
+                    "background_page",
+                    "T2",
+                    "https://accounts.google.com/signin",
+                ),
+            ];
+            assert_eq!(scan_target_urls(&targets), (None, false));
+        }
+
+        #[test]
+        fn a_tab_without_a_url() {
+            let targets = [json!({ "type": "page", "targetId": "T1" })];
+            assert_eq!(scan_target_urls(&targets), (None, false));
+        }
+
+        #[test]
+        fn a_tab_without_a_type() {
+            let url = dashboard("/abc/edit");
+            let targets = [json!({ "targetId": "T1", "url": url })];
+            assert_eq!(scan_target_urls(&targets), (None, false));
+        }
+    }
+
+    mod choose_page_target {
+        use super::*;
+
+        #[test]
+        fn no_tabs() {
+            assert_eq!(choose_page_target(&[]), None);
+        }
+
+        #[test]
+        fn a_dashboard_tab_after_a_blank_tab() {
+            let url = dashboard("/abc/edit");
+            let targets = [
+                target("page", "BLANK", "about:blank"),
+                target("page", "DASH", &url),
+            ];
+            assert_eq!(choose_page_target(&targets), Some("DASH".to_string()));
+        }
+
+        #[test]
+        fn the_dashboard_entrance_in_capitals() {
+            let targets = [
+                target("page", "BLANK", "about:blank"),
+                target("page", "DASH", &urls::ROOT.to_uppercase()),
+            ];
+            assert_eq!(choose_page_target(&targets), Some("DASH".to_string()));
+        }
+
+        #[test]
+        fn the_first_ordinary_tab_when_there_is_no_dashboard() {
+            let targets = [
+                target("page", "A", "https://example.com/"),
+                target("page", "B", "about:blank"),
+            ];
+            assert_eq!(choose_page_target(&targets), Some("A".to_string()));
+        }
+
+        #[test]
+        fn a_devtools_tab_is_skipped() {
+            let targets = [
+                target(
+                    "page",
+                    "TOOLS",
+                    "devtools://devtools/bundled/inspector.html",
+                ),
+                target("page", "A", "about:blank"),
+            ];
+            assert_eq!(choose_page_target(&targets), Some("A".to_string()));
+        }
+
+        #[test]
+        fn only_a_devtools_tab() {
+            let targets = [target(
+                "page",
+                "TOOLS",
+                "devtools://devtools/bundled/inspector.html",
+            )];
+            assert_eq!(choose_page_target(&targets), None);
+        }
+
+        #[test]
+        fn a_tab_that_is_not_a_page() {
+            let targets = [target("service_worker", "SW", "about:blank")];
+            assert_eq!(choose_page_target(&targets), None);
+        }
+
+        #[test]
+        fn a_tab_without_a_target_id() {
+            let targets = [json!({ "type": "page", "url": "about:blank" })];
+            assert_eq!(choose_page_target(&targets), None);
+        }
+
+        #[test]
+        fn a_tab_without_a_url_counts_as_an_ordinary_tab() {
+            let targets = [json!({ "type": "page", "targetId": "A" })];
+            assert_eq!(choose_page_target(&targets), Some("A".to_string()));
+        }
+
+        #[test]
+        fn a_dashboard_tab_wins_over_an_earlier_ordinary_tab_and_a_devtools_tab() {
+            let url = dashboard("");
+            let targets = [
+                target(
+                    "page",
+                    "TOOLS",
+                    "devtools://devtools/bundled/inspector.html",
+                ),
+                target("page", "A", "https://example.com/"),
+                target("page", "DASH", &url),
+            ];
+            assert_eq!(choose_page_target(&targets), Some("DASH".to_string()));
+        }
     }
 }

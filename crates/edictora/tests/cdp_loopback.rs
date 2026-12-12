@@ -128,6 +128,125 @@ fn 分割して遅れて届く大きなメッセージを組み立てられる()
 }
 
 #[test]
+fn テキスト以外のフレームと壊れたjsonと対象外のメッセージは読み捨てて応答を待ち続ける() {
+    let (url, server) = fake_server(|mut ws| {
+        let cmd = read_command(&mut ws).unwrap();
+        let id = cmd["id"].as_u64().unwrap();
+        ws.send(Message::binary(vec![0xff, 0xfe])).unwrap();
+        ws.send(Message::Pong(vec![1].into())).unwrap();
+        ws.send(Message::text("これはjsonではない")).unwrap();
+        // 誰も待っていない id の応答と、id も method も無い JSON
+        send_json(&mut ws, json!({ "id": id + 1000, "result": {} }));
+        send_json(&mut ws, json!({ "unrelated": true }));
+        send_json(&mut ws, json!({ "id": id, "result": { "ok": 1 } }));
+        drain(ws);
+    });
+
+    let client = CdpClient::connect(&url).unwrap();
+    let result = client
+        .send("Test.noise", None, None, Duration::from_secs(5))
+        .unwrap();
+
+    assert_eq!(result, json!({ "ok": 1 }));
+    assert!(client.is_connected());
+    client.close();
+    server.join().unwrap();
+}
+
+#[test]
+fn 複数のスレッドから同時に送っても応答は送った側へ返る() {
+    let (url, server) = fake_server(|mut ws| {
+        // 3 件そろってから、届いた順の逆で返す
+        let mut commands = Vec::new();
+        for _ in 0..3 {
+            commands.push(read_command(&mut ws).unwrap());
+        }
+        for cmd in commands.iter().rev() {
+            send_json(
+                &mut ws,
+                json!({ "id": cmd["id"], "result": { "echo": cmd["method"] } }),
+            );
+        }
+        drain(ws);
+    });
+
+    let client = Arc::new(CdpClient::connect(&url).unwrap());
+    let workers: Vec<_> = ["Test.a", "Test.b", "Test.c"]
+        .into_iter()
+        .map(|method| {
+            let client = client.clone();
+            std::thread::spawn(move || {
+                client
+                    .send(method, None, None, Duration::from_secs(5))
+                    .unwrap()
+            })
+        })
+        .collect();
+    let results: Vec<Value> = workers.into_iter().map(|w| w.join().unwrap()).collect();
+
+    assert_eq!(
+        results,
+        [
+            json!({ "echo": "Test.a" }),
+            json!({ "echo": "Test.b" }),
+            json!({ "echo": "Test.c" }),
+        ]
+    );
+    client.close();
+    server.join().unwrap();
+}
+
+#[test]
+fn 書き込みが詰まるほど大きなコマンドも欠けずに送る() {
+    let big = "x".repeat(4_000_000);
+    let expected = big.clone();
+    let (url, server) = fake_server(move |mut ws| {
+        // 受け手が読み始めるまで少し待ち、送信側の書き込みを詰まらせる
+        std::thread::sleep(Duration::from_millis(100));
+        let cmd = read_command(&mut ws).unwrap();
+        let echoed = cmd["params"]["data"].as_str().unwrap().to_string();
+        send_json(
+            &mut ws,
+            json!({ "id": cmd["id"], "result": { "same": echoed == expected } }),
+        );
+        drain(ws);
+    });
+
+    let client = CdpClient::connect(&url).unwrap();
+    let result = client
+        .send(
+            "Test.big",
+            Some(json!({ "data": big })),
+            None,
+            Duration::from_secs(20),
+        )
+        .unwrap();
+
+    assert_eq!(result, json!({ "same": true }));
+    client.close();
+    server.join().unwrap();
+}
+
+#[test]
+fn 切断された後の購読の受信は接続が閉じたエラー() {
+    let (url, server) = fake_server(|ws| {
+        let _ = ws.get_ref().shutdown(std::net::Shutdown::Both);
+    });
+
+    let client = CdpClient::connect(&url).unwrap();
+    server.join().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while client.is_connected() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let sub = client.subscribe(|_| true);
+
+    let r = sub.recv(Duration::from_secs(1), None);
+
+    assert!(matches!(r, Err(Error::Cdp(_))), "{r:?}");
+}
+
+#[test]
 fn 切断されたら応答待ちのコマンドはすぐ失敗する() {
     let (url, server) = fake_server(|mut ws| {
         let _ = read_command(&mut ws);
