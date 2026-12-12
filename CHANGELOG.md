@@ -4,6 +4,8 @@ Edictoraの利用者に影響する変更を記録します。1.0.5 以前は、
 
 ## Unreleased
 
+## 1.0.24 - 2026-12-13
+
 ### 追加
 
 - Firefox アドオン（addons.mozilla.org = AMO）の掲載情報を扱う `edictora amo pull|diff|push [--item <addon>]... [--locale <code>]... [--config <file>]` を追加しました。設定は `config.json` の `amoAddons[]`（`items[]` とは独立）で、Chrome・専用プロファイル・ログインは使わず AMO API v5 を直接呼びます。名前・概要・説明・ホームページ・サポート URL・サポートメール・カテゴリ・タグ・プライバシーポリシー・スクリーンショット・アイコンを比較・更新します。`pull` は CWS と同じく現在値の表示だけです。認証は環境変数 `AMO_JWT_ISSUER` / `AMO_JWT_SECRET` で、接続先を変える手段はありません
