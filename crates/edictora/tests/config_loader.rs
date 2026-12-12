@@ -183,6 +183,7 @@ mod parse {
                     images: None,
                     privacy: None,
                 }],
+                amo_addons: vec![],
             }
         );
     }
@@ -245,7 +246,7 @@ mod parse {
         assert_eq!(
             config_err(ctx.parse(r#"{ "item": [] }"#)),
             format!(
-                "設定ファイルの形式が正しくありません: {}（unknown field `item`, expected one of `profileDir`, `chromePath`, `googleAccount`, `items`, `mcpRegistration` at line 1 column 8）",
+                "設定ファイルの形式が正しくありません: {}（unknown field `item`, expected one of `profileDir`, `chromePath`, `googleAccount`, `items`, `amoAddons`, `mcpRegistration` at line 1 column 8）",
                 ctx.config_path().display()
             )
         );
@@ -918,6 +919,7 @@ mod load {
                 chrome_path: None,
                 google_account: None,
                 items: vec![],
+                amo_addons: vec![],
             }
         );
     }

@@ -1,6 +1,6 @@
 [package]
 name = "edictora"
-description = "Chrome Web Store の掲載情報を正本ファイルと一括で比較・更新する CLI"
+description = "Chrome Web Store と Firefox アドオン（AMO）の掲載情報を正本ファイルと一括で比較・更新する CLI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

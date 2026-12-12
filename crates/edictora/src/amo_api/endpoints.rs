@@ -1,0 +1,242 @@
+//! AMO（addons.mozilla.org）API v5 の接続先とパスの組み立て。
+//!
+//! 接続先は本番の固定値（[`AmoEndpoints::production`]）と、テスト用の 127.0.0.1（[`AmoEndpoints::loopback`]）の
+//! 2 通りだけ。**環境変数・CLI・設定で差し替える手段は作らない**（差し替え口があると、JWT（API の署名済みトークン）を
+//! 任意のホストへ送らされうるため。`cws_api::endpoints` と同じ方針）。テストはライブラリ API で loopback を注入する。
+
+use std::time::Duration;
+
+use crate::net::winhttp::HttpTarget;
+use crate::util::escape_data_string;
+
+/// 本番のホスト
+const PRODUCTION_HOST: &str = "addons.mozilla.org";
+/// 画像の原本を配信するホスト（`addons.mozilla.org` 自身と、`*.cdn.mozilla.net`。これ以外からは取得しない）
+const IMAGE_CDN_SUFFIX: &str = ".cdn.mozilla.net";
+/// API のベースのパス（末尾に `/` を付けない）
+const API_BASE_PATH: &str = "/api/v5";
+/// 本番の API 呼び出しの操作ごとのタイムアウトと全体の期限
+const PRODUCTION_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// API の接続先（ホストとポートと、ベースのパス）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AmoEndpoints {
+    secure: bool,
+    host: String,
+    port: u16,
+    /// 1 回の通信の期限（本番は固定。loopback のテストだけ短くできる）
+    timeout: Duration,
+}
+
+impl AmoEndpoints {
+    /// 本番の接続先（`https://addons.mozilla.org/api/v5/`。固定値）
+    pub fn production() -> AmoEndpoints {
+        AmoEndpoints {
+            secure: true,
+            host: PRODUCTION_HOST.to_string(),
+            port: 443,
+            timeout: PRODUCTION_TIMEOUT,
+        }
+    }
+
+    /// テスト用の接続先（`http://127.0.0.1:<port>/api/v5/`）。実ネットワークには出ない
+    pub fn loopback(port: u16) -> AmoEndpoints {
+        AmoEndpoints::loopback_with_timeout(port, PRODUCTION_TIMEOUT)
+    }
+
+    /// テスト用の接続先で、通信の期限だけ短くしたもの（時間切れのテストを待たずに済ませる）
+    pub fn loopback_with_timeout(port: u16, timeout: Duration) -> AmoEndpoints {
+        AmoEndpoints {
+            secure: false,
+            host: "127.0.0.1".to_string(),
+            port,
+            timeout,
+        }
+    }
+
+    /// 1 回の通信の期限（操作ごとのタイムアウトと全体の期限に同じ値を使う）
+    pub fn timeout(&self) -> Duration {
+        self.timeout
+    }
+
+    /// API の応答にある画像の URL（`image_url`・`icons`）から、原本を取りに行く接続先を作る。
+    ///
+    /// 本番は https の固定ホスト（`addons.mozilla.org`・`*.cdn.mozilla.net`）だけ。ポート・利用者情報・フラグメントを
+    /// 持つ URL、パスに `..` を含む URL、クエリに英数字と `=&_.-` 以外を含む URL は取りに行かない
+    /// （応答の内容で別のホストへ誘導されないため）。loopback は `http://127.0.0.1:<自分のポート>/` だけ。
+    /// Err は理由（URL は長いので先頭だけを添える）
+    pub fn image_target(&self, url: &str) -> Result<HttpTarget, String> {
+        let text = url.trim();
+        let shown: String = text.chars().take(60).collect();
+        let refuse = |reason: &str| format!("{reason}: {shown}");
+        if text.is_empty() || text.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(refuse("not a usable image URL"));
+        }
+        if text.contains(['#', '\\']) {
+            return Err(refuse("not a usable image URL"));
+        }
+        let prefix = if self.secure { "https://" } else { "http://" };
+        let rest = text
+            .strip_prefix(prefix)
+            .ok_or_else(|| refuse("the image URL does not use the expected scheme"))?;
+        let (authority, tail) = match rest.find('/') {
+            Some(i) => (&rest[..i], &rest[i..]),
+            None => return Err(refuse("not a usable image URL")),
+        };
+        if self.secure {
+            let host = authority.to_ascii_lowercase();
+            let host_ok = host == PRODUCTION_HOST || host.ends_with(IMAGE_CDN_SUFFIX);
+            let plain = host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+            if !host_ok || !plain {
+                return Err(refuse("the image host is not allowed"));
+            }
+        } else if authority != format!("{}:{}", self.host, self.port) {
+            return Err(refuse("the image host is not allowed"));
+        }
+        let (path, query) = match tail.split_once('?') {
+            Some((p, q)) => (p, Some(q)),
+            None => (tail, None),
+        };
+        if path.split('/').any(|segment| segment == "..") {
+            return Err(refuse("not a usable image URL"));
+        }
+        if let Some(q) = query
+            && !q
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'=' | b'&' | b'_' | b'.' | b'-'))
+        {
+            return Err(refuse("not a usable image URL"));
+        }
+        // 本番は検査済みの（小文字にした）ホストへそのまま繋ぐ（CDN のホストを addons.mozilla.org へ付け替えない）。
+        // loopback は自分のホスト・ポート（上で authority が一致済み）
+        let host = if self.secure {
+            authority.to_ascii_lowercase()
+        } else {
+            self.host.clone()
+        };
+        Ok(HttpTarget {
+            secure: self.secure,
+            host,
+            port: self.port,
+            path: match query {
+                Some(q) => format!("{path}?{q}"),
+                None => path.to_string(),
+            },
+        })
+    }
+
+    /// `addons/addon/<addon><tail>` の接続先。`addon` は slug・guid・数値 id（百分率符号化する）、
+    /// `tail` は `/`（末尾）・`/eula_policy/`・`/previews/` など `/` から始まる残り、
+    /// `query` は `?` を含まないクエリ文字列（空なら付けない）
+    pub fn addon_target(&self, addon: &str, tail: &str, query: &str) -> HttpTarget {
+        self.target(
+            &format!("addons/addon/{}{tail}", escape_data_string(addon)),
+            query,
+        )
+    }
+
+    /// ベースの後ろのパス（`/` から始まらない。例 `addons/addon/foo/`）の接続先
+    pub fn target(&self, path: &str, query: &str) -> HttpTarget {
+        let mut full = format!("{API_BASE_PATH}/{path}");
+        if !query.is_empty() {
+            full.push('?');
+            full.push_str(query);
+        }
+        HttpTarget {
+            secure: self.secure,
+            host: self.host.clone(),
+            port: self.port,
+            path: full,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 本番の接続先は固定でhttpsの443() {
+        let t = AmoEndpoints::production().addon_target("my-addon", "/eula_policy/", "");
+        assert!(t.secure && t.port == 443);
+        assert_eq!(t.host, "addons.mozilla.org");
+        assert_eq!(t.path, "/api/v5/addons/addon/my-addon/eula_policy/");
+    }
+
+    #[test]
+    fn ループバックは平文の127_0_0_1() {
+        let t = AmoEndpoints::loopback(1234).addon_target("a", "/", "lang=ja");
+        assert!(!t.secure);
+        assert_eq!((t.host.as_str(), t.port), ("127.0.0.1", 1234));
+        assert_eq!(t.path, "/api/v5/addons/addon/a/?lang=ja");
+    }
+
+    #[test]
+    fn guidのような記号は百分率符号化する() {
+        let t = AmoEndpoints::production().addon_target("{1234-abcd}", "/", "");
+        assert_eq!(t.path, "/api/v5/addons/addon/%7B1234-abcd%7D/");
+        let t = AmoEndpoints::production().addon_target("a@b.example", "/", "");
+        assert_eq!(t.path, "/api/v5/addons/addon/a%40b.example/");
+    }
+
+    #[test]
+    fn 画像は固定ホストのhttpsだけを取りに行く() {
+        let e = AmoEndpoints::production();
+        let t = e
+            .image_target(
+                "https://addons.mozilla.org/user-media/previews/full/1/2.png?modified=1680000000",
+            )
+            .unwrap();
+        assert_eq!(t.host, "addons.mozilla.org");
+        assert!(t.secure && t.port == 443);
+        assert_eq!(
+            t.path,
+            "/user-media/previews/full/1/2.png?modified=1680000000"
+        );
+        let cdn = e
+            .image_target("https://addons.cdn.mozilla.net/user-media/x.png")
+            .unwrap();
+        assert_eq!(cdn.host, "addons.cdn.mozilla.net");
+        assert!(cdn.secure && cdn.port == 443);
+        let upper = e.image_target("https://ADDONS.MOZILLA.ORG/a.png").unwrap();
+        assert_eq!(upper.host, "addons.mozilla.org");
+        for bad in [
+            "http://addons.mozilla.org/a.png",
+            "https://evil.example/a.png",
+            "https://addons.mozilla.org.evil.example/a.png",
+            "https://evilcdn.mozilla.net/a.png",
+            "https://user@addons.mozilla.org/a.png",
+            "https://addons.mozilla.org:8443/a.png",
+            "https://addons.mozilla.org",
+            "https://addons.mozilla.org/a/../b.png",
+            "https://addons.mozilla.org/a.png#x",
+            "https://addons.mozilla.org/a.png?x=%0d",
+            "https://addons.mozilla.org/a b.png",
+            "",
+        ] {
+            assert!(e.image_target(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn ループバックの画像は自分のポートだけ() {
+        let e = AmoEndpoints::loopback(4000);
+        assert_eq!(
+            e.image_target("http://127.0.0.1:4000/img/1.png")
+                .unwrap()
+                .path,
+            "/img/1.png"
+        );
+        assert!(e.image_target("http://127.0.0.1:4001/img/1.png").is_err());
+        assert!(e.image_target("https://127.0.0.1:4000/img/1.png").is_err());
+        assert!(e.image_target("http://localhost:4000/img/1.png").is_err());
+    }
+
+    #[test]
+    fn パスの区切りを含む値は区切りにならない() {
+        let t = AmoEndpoints::production().addon_target("a/../b?x", "/", "");
+        assert_eq!(t.path, "/api/v5/addons/addon/a%2F..%2Fb%3Fx/");
+    }
+}

@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use super::amo_args::{self, AmoCommand, AmoParse};
 use super::api_args::{self, ApiCommand, ApiParse};
 use crate::config::{is_valid_item_id, is_valid_locale_code, normalize_locale_code};
 use crate::error::{Error, Result};
@@ -73,6 +74,8 @@ pub enum CliCommandKind {
     Update,
     /// Chrome Web Store API（Chrome を開かない。`api <action> --item <id>`）
     Api,
+    /// Firefox アドオン（AMO）の掲載情報（Chrome を開かない。`amo <pull|diff|push>`）
+    Amo,
 }
 
 impl CliCommandKind {
@@ -88,6 +91,7 @@ impl CliCommandKind {
             CliCommandKind::Submit => "submit",
             CliCommandKind::Update => "update",
             CliCommandKind::Api => "api",
+            CliCommandKind::Amo => "amo",
         }
     }
 
@@ -128,7 +132,8 @@ impl CliCommandKind {
             CliCommandKind::Help
             | CliCommandKind::Version
             | CliCommandKind::Update
-            | CliCommandKind::Api => &[],
+            | CliCommandKind::Api
+            | CliCommandKind::Amo => &[],
         }
     }
 }
@@ -165,6 +170,8 @@ pub struct CliCommand {
     pub show_browser: bool,
     /// `api` の解釈結果（kind が Api のときだけ Some）
     pub api: Option<ApiCommand>,
+    /// `amo` の解釈結果（kind が Amo のときだけ Some）
+    pub amo: Option<AmoCommand>,
 }
 
 impl CliCommand {
@@ -182,6 +189,7 @@ impl CliCommand {
             login_wait: None,
             show_browser: false,
             api: None,
+            amo: None,
         }
     }
 }
@@ -201,6 +209,20 @@ pub fn parse<S: AsRef<str>>(args: &[S]) -> Result<CliCommand> {
                 let mut cmd = CliCommand::of(CliCommandKind::Api);
                 cmd.yes = api.yes;
                 cmd.api = Some(api);
+                Ok(cmd)
+            }
+        };
+    }
+    // `amo` も Chrome を使わない別の文法
+    if args.first().is_some_and(|a| a.eq_ignore_ascii_case("amo")) {
+        return match amo_args::parse(&args[1..])? {
+            AmoParse::Help => Ok(CliCommand::of(CliCommandKind::Help)),
+            AmoParse::Version => Ok(CliCommand::of(CliCommandKind::Version)),
+            AmoParse::Command(amo) => {
+                let mut cmd = CliCommand::of(CliCommandKind::Amo);
+                cmd.yes = amo.yes;
+                cmd.config_path = amo.config_path.clone();
+                cmd.amo = Some(amo);
                 Ok(cmd)
             }
         };

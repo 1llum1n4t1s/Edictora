@@ -1,4 +1,4 @@
-//! Edictora: Chrome Web Store の掲載情報を、各拡張機能リポジトリにある正本ファイルから
+//! Edictora: Chrome Web Store と Firefox アドオン（AMO）の掲載情報を、各拡張機能リポジトリにある正本ファイルから
 //! 一括で読み出し・比較・更新する Windows 向けツール（Rust 版のライブラリ部）。
 //!
 //! C# 版（2026-11-13 に廃止。ソースは Git 履歴のコミット `b1adbc4` で参照できる）からの移植。構成:
@@ -13,6 +13,8 @@
 //! - [`update`] — Velopack でインストールされたときの更新の確認・ダウンロード・適用の起動（`edictora update` と `edictora-updater.exe`）
 //! - [`install`] — Velopack のフック（`--veloapp-*`）、ログオン時の自動更新・PATH の登録と、MCP サーバーの Claude Code・Codex への登録・解除（Toolport 経由の提供の判定を含む）
 //! - [`privacy`] — ダッシュボードの「プライバシー」タブ（単一用途・権限の正当性・データ使用）のモデル・正本の組み立て・比較
+//! - [`amo_api`] — Firefox アドオン（AMO API v5）の認証（JWT）・接続先・通信（`AmoClient`）。ブラウザは使わない
+//! - [`amo`] — Firefox アドオンの掲載情報の正規化・比較・書き込み本文の組み立て・書き込み可否・スクリーンショットの計画と、pull / diff / push の手順（`edictora amo`）
 //! - [`cws_api`] — Chrome Web Store API（v2。`edictora api`）の認証・要求・結果の判定・伏せ字。ブラウザは使わない
 //! - [`services`] — pull / diff / push / submit の手順と中止判断
 //! - [`cli`] — 引数・出力・終了コード
@@ -20,6 +22,8 @@
 //!
 //! ページ内で評価する JavaScript は page-scripts/（Bun + TypeScript）で生成し、生成物を埋め込む。
 
+pub mod amo;
+pub mod amo_api;
 pub mod app_paths;
 pub mod cancel;
 pub mod cdp;

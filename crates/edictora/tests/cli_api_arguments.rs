@@ -44,9 +44,12 @@ fn assert_usage_error(args: &[&str]) -> String {
     err
 }
 
-/// 検査を通る最小の ZIP を書いて、そのパスを返す
+/// 検査を通る最小の ZIP を書いて、そのパスを返す。
+/// テストは並列に走るので、同じ名前を渡されても呼び出しごとに別のファイルにする（書き込み中の読み取りを避ける）
 fn valid_zip(name: &str) -> String {
-    let path = work_dir("cli-api-arguments-zip").join(name);
+    static SEQUENCE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let unique = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = work_dir("cli-api-arguments-zip").join(format!("{unique}-{name}"));
     std::fs::write(&path, b"PK\x03\x04dummy").unwrap();
     path.to_str().unwrap().to_string()
 }

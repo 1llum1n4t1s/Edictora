@@ -8,9 +8,12 @@
 //! - 1 回目の Ctrl+C は中断要求として扱い、Chrome を正常終了させてから終了コード 130 で抜ける
 //! - `edictora api` と MCP の `edictora_api_*` の認証は環境変数 `CWS_*` から読み、`CwsApiSetup` として CliApp・MCP へ値で渡す
 //!   （環境変数を読むのは main だけ。接続先は本番の固定値で、環境変数では変えられない）
+//! - `edictora amo` と MCP の `edictora_amo_*` の認証は環境変数 `AMO_JWT_ISSUER`・`AMO_JWT_SECRET` から読み、
+//!   `AmoApiSetup` として同じく値で渡す（読むのは main だけ。接続先は本番の固定値）
 //! - `update` の配信元の差し替え（検証用）は環境変数 `EDICTORA_UPDATE_URL` から読み、CliApp へ値で渡す
 //! - Rust の標準出力はコンソールへ UTF-16 で書くので、日本語は文字化けしない
 
+use edictora::amo_api::AmoApiSetup;
 use edictora::app_paths::AppPaths;
 use edictora::cancel::{CancelToken, install_ctrl_c_handler};
 use edictora::cli::{CliApp, open_real_browser, run_real_update};
@@ -101,9 +104,11 @@ fn main() {
         log("MCP サーバーを開始します", LogLevel::Info);
         // 環境変数 CWS_*（API ツールの認証）は、ここで 1 回だけ読んで渡す（ライブラリの中では読まない）
         let cws_api = CwsApiSetup::from_process_environment();
+        // 環境変数 AMO_JWT_ISSUER・AMO_JWT_SECRET（AMO ツールの認証）も同じく、ここで 1 回だけ読む
+        let amo_api = AmoApiSetup::from_process_environment();
         let stdin = std::io::stdin().lock();
         let stdout = std::io::stdout();
-        mcp::serve(stdin, stdout, paths, &open_real_browser, &cws_api);
+        mcp::serve(stdin, stdout, paths, &open_real_browser, &cws_api, &amo_api);
         log("MCP サーバーを終了します", LogLevel::Info);
         logging::shutdown();
         std::process::exit(0);
@@ -113,6 +118,8 @@ fn main() {
     install_ctrl_c_handler(&cancel);
     // 環境変数 CWS_*（`edictora api` の認証）を読むのはここだけ
     let cws_api = CwsApiSetup::from_process_environment();
+    // 環境変数 AMO_JWT_*（`edictora amo` の認証）を読むのもここだけ
+    let amo_api = AmoApiSetup::from_process_environment();
 
     logging::init(&paths.log_directory());
     let mut stdout = std::io::stdout();
@@ -120,7 +127,8 @@ fn main() {
     let code = {
         let mut app = CliApp::new(&mut stdout, &mut stderr, paths, &open_real_browser)
             .with_update(&run_real_update, std::env::var(SOURCE_URL_ENV).ok())
-            .with_cws_api(&cws_api);
+            .with_cws_api(&cws_api)
+            .with_amo_api(&amo_api);
         app.run(&args, &cancel)
     };
     logging::shutdown();

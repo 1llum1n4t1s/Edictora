@@ -9,6 +9,7 @@
 //! - `locales` は書いた順を保つ（push の処理順と出力の順番が変わらないように）
 //! - 「キーがない（null）」と「空文字」を区別する。URL 欄はキーなし＝対象外、`""`＝空欄が正本
 
+pub mod amo;
 pub mod images;
 pub mod privacy;
 pub mod section;
@@ -32,6 +33,7 @@ use crate::util::{
     strip_json_comments_and_trailing_commas,
 };
 use crate::{tr, trs};
+pub use amo::AmoAddonConfig;
 pub use images::ImagesConfig;
 pub use privacy::PrivacyConfig;
 
@@ -51,6 +53,8 @@ pub struct EdictoraConfig {
     pub google_account: Option<String>,
     /// 対象アイテム
     pub items: Vec<ItemConfig>,
+    /// Firefox アドオン（AMO）の正本。`items`（Chrome Web Store）とは独立で、書いていなければ空
+    pub amo_addons: Vec<AmoAddonConfig>,
 }
 
 impl EdictoraConfig {
@@ -132,6 +136,8 @@ struct ConfigFileDto {
     google_account: Option<String>,
     /// 対象アイテムの一覧
     items: Option<Vec<ItemConfigDto>>,
+    /// Firefox アドオン（AMO）の正本の一覧（任意。`items` とは独立）
+    amo_addons: Option<Vec<amo::AmoAddonDto>>,
     /// インストーラーの MCP 直接登録の方針（任意。`auto` / `direct` / `off`、既定 `auto`）。
     /// 値を使うのはインストーラー側（寛容な読み取り）。通常の読み込みでは検証だけを行う
     #[serde(rename = "mcpRegistration")]
@@ -263,6 +269,7 @@ pub fn load(
             google_account: None,
             source_path: path,
             items: Vec::new(),
+            amo_addons: Vec::new(),
         });
     }
 
@@ -339,6 +346,7 @@ pub fn parse(
         }
         items.push(item);
     }
+    let amo_addons = amo::parse_amo_addons(dto.amo_addons.unwrap_or_default(), &config_dir)?;
 
     Ok(EdictoraConfig {
         source_path: full,
@@ -346,6 +354,7 @@ pub fn parse(
         chrome_path: chrome,
         google_account,
         items,
+        amo_addons,
     })
 }
 

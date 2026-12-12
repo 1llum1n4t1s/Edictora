@@ -648,3 +648,98 @@ fn POSTの応答がリダイレクトでも追わない() {
     assert_eq!(r.status, 307);
     let _ = rx.recv_timeout(Duration::from_secs(5)).unwrap();
 }
+
+// ───── PATCH・DELETE・multipart（Firefox アドオンの API が使う）─────
+
+#[test]
+fn PATCHは本文とContent_Typeをそのまま送る() {
+    let (port, rx) = serve_post_once(http_response("200 OK", b"{}"));
+    let payload = br#"{"summary":{"ja":"x"}}"#.to_vec();
+    let mut req = post_request(
+        port,
+        payload.clone(),
+        vec!["Content-Type: application/json".into()],
+    );
+    req.method = HttpMethod::Patch;
+
+    let r = send(req, memory(1024), &CancelToken::new()).unwrap();
+
+    assert_eq!(r.status, 200);
+    let got = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(got.head.request_line, "PATCH /x?channel=win HTTP/1.1");
+    assert_eq!(
+        got.head.header("content-length"),
+        Some(payload.len().to_string())
+    );
+    assert_eq!(got.body, payload);
+}
+
+#[test]
+fn DELETEは本文なしで動詞を送る() {
+    let (port, rx) = serve_post_once(http_response("204 No Content", b""));
+    let mut req = post_request(port, Vec::new(), vec![format!("X-Secret: {SECRET}")]);
+    req.method = HttpMethod::Delete;
+
+    let r = send(req, memory(1024), &CancelToken::new()).unwrap();
+
+    assert_eq!(r.status, 204);
+    let got = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(got.head.request_line, "DELETE /x?channel=win HTTP/1.1");
+    assert!(got.body.is_empty());
+}
+
+#[test]
+fn DELETEに本文を付けたら送らない() {
+    let e = rejected(|r| {
+        r.method = HttpMethod::Delete;
+        r.body = b"x".to_vec();
+    });
+
+    assert!(matches!(e, HttpError::Failed(_)), "{e:?}");
+}
+
+#[test]
+fn multipartのPOSTは組み立てた本文と境界つきのContent_Typeで送る() {
+    use edictora::net::winhttp::{MultipartPart, build_multipart};
+
+    let image = vec![0x89, b'P', b'N', b'G', 0x00, 0xFF];
+    let form = build_multipart(
+        "edictora-test-boundary-01",
+        &[
+            MultipartPart {
+                name: "position".to_string(),
+                filename: None,
+                content_type: None,
+                data: b"1".to_vec(),
+            },
+            MultipartPart {
+                name: "image".to_string(),
+                filename: Some("shot.png".to_string()),
+                content_type: Some("image/png".to_string()),
+                data: image.clone(),
+            },
+        ],
+    )
+    .unwrap();
+    let (port, rx) = serve_post_once(http_response("201 Created", b"{}"));
+
+    let r = send(
+        post_request(
+            port,
+            form.body.clone(),
+            vec![format!("Content-Type: {}", form.content_type)],
+        ),
+        memory(1024),
+        &CancelToken::new(),
+    )
+    .unwrap();
+
+    assert_eq!(r.status, 201);
+    let got = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(
+        got.head.header("content-type").as_deref(),
+        Some("multipart/form-data; boundary=edictora-test-boundary-01")
+    );
+    assert_eq!(got.body, form.body);
+    assert!(got.body.windows(image.len()).any(|w| w == image.as_slice()));
+}

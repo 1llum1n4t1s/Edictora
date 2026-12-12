@@ -1,8 +1,9 @@
 //! WinHTTP を FFI で直接使う、最小限の HTTP クライアント（HTTP/TLS crate は使わない。AGENTS.md の規約）。
 //!
 //! 自動更新のフィード取得・パッケージのダウンロード（`update`）、掲載画像の原本の取得（`images::fetch`）、
-//! Chrome Web Store API（`cws_api`）が使う。要求は GET と、メモリ上の本文を 1 回で送る POST だけ
-//! （ストリーミング・分割送信・PUT などは持たない）。守る性質:
+//! Chrome Web Store API（`cws_api`）・Firefox アドオン（AMO）の API（`amo_api`）が使う。要求は GET・DELETE（本文なし）と、
+//! メモリ上の本文を 1 回で送る POST・PATCH だけ（ストリーミング・分割送信・PUT などは持たない）。
+//! multipart/form-data の本文は [`build_multipart`] でメモリ上に組み立て、POST の本文として 1 回で送る。守る性質:
 //! - 平文（http）は 127.0.0.1 だけに限る（テスト用の偽サーバー向け）。本番の接続先は各利用側の固定値。
 //! - リダイレクトは無効にする（Authorization などのヘッダーを別のホストへ運ばない・配信元を勝手に変えない）。
 //!   3xx はそのままステータスとして返し、利用側が失敗として扱う。
@@ -15,8 +16,8 @@
 //!   （プロセス終了でも止まる）。
 //! - ヘッダー（秘密を含みうる）と要求の本文（OAuth の client_secret・refresh_token を運ぶ）は、エラー文・ログ・Debug 表示に出さない。
 //!   そのため [`HttpRequest`] は Debug を導出しない。
-//! - POST の本文は `Content-Type` などのヘッダーを呼び出し側が渡す。本文が空の POST にも `Content-Length: 0` が付くこと
-//!   （偽サーバーのテストで確認済み）。POST の通信失敗・期限切れ・中断は、サーバーが処理した後かもしれないので、
+//! - POST・PATCH の本文は `Content-Type` などのヘッダーを呼び出し側が渡す。本文が空の POST にも `Content-Length: 0` が付くこと
+//!   （偽サーバーのテストで確認済み）。POST・PATCH・DELETE の通信失敗・期限切れ・中断は、サーバーが処理した後かもしれないので、
 //!   呼び出し側が「結果不明」として扱う。
 //! - エラー文は「{service} への通信で…」の形にし、どの相手との通信かを利用者に示す（service は呼び出し側が渡す）。
 
@@ -48,6 +49,10 @@ pub enum HttpMethod {
     Get,
     /// 本文をメモリから 1 回で送る
     Post,
+    /// 部分更新。本文をメモリから 1 回で送る
+    Patch,
+    /// 削除（本文は送れない）
+    Delete,
 }
 
 impl HttpMethod {
@@ -55,8 +60,116 @@ impl HttpMethod {
         match self {
             HttpMethod::Get => "GET",
             HttpMethod::Post => "POST",
+            HttpMethod::Patch => "PATCH",
+            HttpMethod::Delete => "DELETE",
         }
     }
+
+    /// 本文を送れない種類か（GET・DELETE）
+    fn forbids_body(self) -> bool {
+        matches!(self, HttpMethod::Get | HttpMethod::Delete)
+    }
+}
+
+/// multipart/form-data の部品 1 つ
+pub struct MultipartPart {
+    /// フォームの欄名
+    pub name: String,
+    /// ファイル名（ファイルの部品のときだけ）
+    pub filename: Option<String>,
+    /// 部品の `Content-Type`（ファイルの部品のとき。None なら付けない）
+    pub content_type: Option<String>,
+    /// 部品の中身
+    pub data: Vec<u8>,
+}
+
+impl std::fmt::Debug for MultipartPart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // 中身は出さない（秘密を含みうる）
+        f.debug_struct("MultipartPart")
+            .field("name", &self.name)
+            .field("data_len", &self.data.len())
+            .finish()
+    }
+}
+
+/// 組み立てた multipart/form-data（`Content-Type` の値と本文）
+pub struct MultipartBody {
+    /// `multipart/form-data; boundary=…`
+    pub content_type: String,
+    /// 本文
+    pub body: Vec<u8>,
+}
+
+/// 境界文字列の長さの範囲
+const MULTIPART_BOUNDARY_LEN: std::ops::RangeInclusive<usize> = 16..=70;
+
+/// multipart/form-data の本文を組み立てる。
+///
+/// `boundary` は呼び出し側が（乱数から）決める。ASCII の英数字・`-`・`_` の 16〜70 文字で、どの部品の中身にも
+/// 現れてはならない（現れたら失敗するので、呼び出し側は別の境界で作り直す）。欄名・ファイル名・`Content-Type` に
+/// 引用符・改行・NUL を含めてはならない（ヘッダーの注入を防ぐ）。部品は 1 つ以上要る。
+pub fn build_multipart(boundary: &str, parts: &[MultipartPart]) -> Result<MultipartBody, String> {
+    if !MULTIPART_BOUNDARY_LEN.contains(&boundary.len())
+        || !boundary
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(crate::trs!("net.the_multipart_boundary_is_not_usable").to_string());
+    }
+    if parts.is_empty() {
+        return Err(crate::trs!("net.a_multipart_form_needs_at_least_one_part").to_string());
+    }
+    let delimiter = format!("--{boundary}");
+    let unsafe_header_char = |s: &str| s.chars().any(|c| matches!(c, '"' | '\r' | '\n' | '\0'));
+    let mut body = Vec::new();
+    for part in parts {
+        let header_values = [
+            Some(part.name.as_str()),
+            part.filename.as_deref(),
+            part.content_type.as_deref(),
+        ];
+        // 欄名は空にできない。値は出さない（秘密を含みうるため）
+        if part.name.is_empty()
+            || header_values
+                .iter()
+                .flatten()
+                .any(|v| unsafe_header_char(v))
+        {
+            return Err(crate::trs!("net.a_multipart_part_header_is_not_valid").to_string());
+        }
+        if part
+            .data
+            .windows(delimiter.len())
+            .any(|w| w == delimiter.as_bytes())
+        {
+            return Err(crate::trs!("net.the_multipart_boundary_is_not_usable").to_string());
+        }
+        body.extend_from_slice(delimiter.as_bytes());
+        body.extend_from_slice(b"\r\nContent-Disposition: form-data; name=\"");
+        body.extend_from_slice(part.name.as_bytes());
+        body.push(b'"');
+        if let Some(filename) = &part.filename {
+            body.extend_from_slice(b"; filename=\"");
+            body.extend_from_slice(filename.as_bytes());
+            body.push(b'"');
+        }
+        body.extend_from_slice(b"\r\n");
+        if let Some(content_type) = &part.content_type {
+            body.extend_from_slice(b"Content-Type: ");
+            body.extend_from_slice(content_type.as_bytes());
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(b"\r\n");
+        body.extend_from_slice(&part.data);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(delimiter.as_bytes());
+    body.extend_from_slice(b"--\r\n");
+    Ok(MultipartBody {
+        content_type: format!("multipart/form-data; boundary={boundary}"),
+        body,
+    })
 }
 
 /// 要求 1 回分（フィード・パッケージ・画像の取得、API の GET / POST）。
@@ -66,7 +179,7 @@ pub struct HttpRequest {
     pub method: HttpMethod,
     /// 接続先
     pub target: HttpTarget,
-    /// 送る本文（POST のときだけ。GET では空でなければならない。`u32::MAX` バイトまで）
+    /// 送る本文（POST・PATCH のときだけ。GET・DELETE では空でなければならない。`u32::MAX` バイトまで）
     pub body: Vec<u8>,
     /// 追加ヘッダー（`名前: 値`）。CR・LF・NUL を含めてはならない
     pub headers: Vec<String>,
@@ -191,9 +304,9 @@ fn validate(request: &HttpRequest) -> Result<(), String> {
     if request.timeout.is_zero() || request.total_timeout.is_zero() {
         return Err(crate::trs!("net.the_timeout_is_0").to_string());
     }
-    // 本文は GET には付けられない。WinHTTP の本文の長さは 32 ビット
-    if request.method == HttpMethod::Get && !request.body.is_empty() {
-        return Err(crate::trs!("net.a_get_request_cannot_have_a_body").to_string());
+    // 本文は GET・DELETE には付けられない。WinHTTP の本文の長さは 32 ビット
+    if request.method.forbids_body() && !request.body.is_empty() {
+        return Err(crate::trs!("net.a_get_or_delete_request_cannot_have_a_body").to_string());
     }
     if u32::try_from(request.body.len()).is_err() {
         return Err(crate::trs!("net.the_request_body_is_too_large").to_string());
@@ -639,5 +752,95 @@ mod sys {
             "net.communication_with_is_available_only_on_windows",
             service = request.service
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BOUNDARY: &str = "edictora-boundary-0123456789";
+
+    fn text_part(name: &str, value: &str) -> MultipartPart {
+        MultipartPart {
+            name: name.to_string(),
+            filename: None,
+            content_type: None,
+            data: value.as_bytes().to_vec(),
+        }
+    }
+
+    #[test]
+    fn multipartは欄とファイルを規格の形で組み立てる() {
+        let parts = [
+            text_part("caption", "ja"),
+            MultipartPart {
+                name: "image".to_string(),
+                filename: Some("a.png".to_string()),
+                content_type: Some("image/png".to_string()),
+                data: vec![0x89, b'P', 0xFF, 0x00],
+            },
+        ];
+        let built = build_multipart(BOUNDARY, &parts).unwrap();
+        assert_eq!(
+            built.content_type,
+            format!("multipart/form-data; boundary={BOUNDARY}")
+        );
+        let mut expected = Vec::new();
+        expected.extend_from_slice(
+            format!(
+                "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\nja\r\n\
+                 --{BOUNDARY}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"a.png\"\r\n\
+                 Content-Type: image/png\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        expected.extend_from_slice(&[0x89, b'P', 0xFF, 0x00]);
+        expected.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+        assert_eq!(built.body, expected);
+    }
+
+    #[test]
+    fn multipartの境界が不正なら失敗する() {
+        let parts = [text_part("a", "b")];
+        for boundary in [
+            "short",
+            "has space has space ",
+            "日本語日本語日本語日本語日本語",
+            &"a".repeat(71),
+        ] {
+            assert!(build_multipart(boundary, &parts).is_err(), "{boundary}");
+        }
+    }
+
+    #[test]
+    fn multipartは部品が無ければ失敗する() {
+        assert!(build_multipart(BOUNDARY, &[]).is_err());
+    }
+
+    #[test]
+    fn multipartの中身に境界が現れたら失敗する() {
+        let parts = [text_part("a", &format!("x--{BOUNDARY}y"))];
+        assert!(build_multipart(BOUNDARY, &parts).is_err());
+    }
+
+    #[test]
+    fn multipartのヘッダーに引用符と改行を入れさせない() {
+        for bad in ["a\"b", "a\r\nX: y", "a\nb", "a\0b", ""] {
+            let parts = [text_part(bad, "v")];
+            assert!(build_multipart(BOUNDARY, &parts).is_err(), "{bad:?}");
+        }
+        let mut file = text_part("f", "v");
+        file.filename = Some("x\".png".to_string());
+        assert!(build_multipart(BOUNDARY, &[file]).is_err());
+        let mut typed = text_part("f", "v");
+        typed.content_type = Some("image/png\r\nX: y".to_string());
+        assert!(build_multipart(BOUNDARY, &[typed]).is_err());
+    }
+
+    #[test]
+    fn multipartの部品のdebugは中身を出さない() {
+        let part = text_part("f", "SECRET-VALUE");
+        assert!(!format!("{part:?}").contains("SECRET-VALUE"));
     }
 }

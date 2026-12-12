@@ -8,6 +8,7 @@
 //! - 標準出力は 1 行 1 メッセージの JSON-RPC だけ
 //! - 検索で見つかるよう、説明に Chrome Web Store・store listing・description などの英語の語が入っている（AI が読む文言は英語に統一）
 
+use edictora::amo_api::{AmoApiSetup, AmoEndpoints, AmoEnv};
 use edictora::cancel::CancelToken;
 use edictora::cws_api::{CwsApiSetup, CwsEndpoints, CwsEnv};
 use edictora::dashboard::browser::{DashboardBrowser, DashboardBrowserOptions};
@@ -38,6 +39,17 @@ fn unconfigured_api() -> CwsApiSetup {
     }
 }
 
+/// 環境変数が設定されていない AMO 設定（`edictora_amo_*` は通信の前に誤りになる。接続先は使われない）
+fn unconfigured_amo() -> AmoApiSetup {
+    AmoApiSetup {
+        endpoints: AmoEndpoints::loopback(1),
+        env: AmoEnv {
+            jwt_issuer: None,
+            jwt_secret: None,
+        },
+    }
+}
+
 /// 入力の文字列をそのまま送り、返ってきた出力の各行を JSON として返す
 fn exchange_text(dir_name: &str, input: String) -> Vec<Value> {
     let dir = work_dir(dir_name);
@@ -48,6 +60,7 @@ fn exchange_text(dir_name: &str, input: String) -> Vec<Value> {
         test_paths(&dir),
         &no_browser,
         &unconfigured_api(),
+        &unconfigured_amo(),
     );
     let text = String::from_utf8(output).expect("UTF-8");
     text.lines()
@@ -206,13 +219,13 @@ mod tools_list {
     }
 
     #[test]
-    fn ツールは15個で順序が決まっている() {
+    fn ツールは18個で順序が決まっている() {
         let names: Vec<String> = tools()
             .iter()
             .map(|t| t["name"].as_str().unwrap().to_string())
             .collect();
 
-        // 掲載情報の 5 つの後ろに、Chrome Web Store API の 10 個が並ぶ
+        // 掲載情報の 5 つの後ろに、Chrome Web Store API の 10 個、Firefox add-ons（AMO）の 3 個が並ぶ
         assert_eq!(
             names,
             [
@@ -230,7 +243,10 @@ mod tools_list {
                 "edictora_api_rollback",
                 "edictora_api_reviews",
                 "edictora_api_rating_summary",
-                "edictora_api_metrics"
+                "edictora_api_metrics",
+                "edictora_amo_pull",
+                "edictora_amo_diff",
+                "edictora_amo_push"
             ]
         );
     }
@@ -322,6 +338,7 @@ mod tools_list {
         let missing: Vec<String> = tool_definitions()
             .iter()
             .filter(|t| !t["name"].as_str().unwrap().starts_with("edictora_api_"))
+            .filter(|t| !t["name"].as_str().unwrap().starts_with("edictora_amo_"))
             .filter(|t| {
                 let d = t["description"].as_str().unwrap();
                 !(d.contains("Chrome Web Store")
@@ -1081,6 +1098,136 @@ fn exchange_exe(dir_name: &str, lang: &str, messages: &[Value]) -> Vec<Value> {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap_or_else(|_| panic!("JSON でない行: {l}")))
         .collect()
+}
+
+/// Firefox add-ons（AMO）の 3 ツール（`edictora_amo_*`）。CLI の `edictora amo <action>` の薄い皮で、Chrome は開かない
+mod amo_tools {
+    use super::*;
+
+    fn args(name: &str, v: Value) -> Vec<String> {
+        build_cli_args(name, &v).unwrap().unwrap()
+    }
+
+    fn error(name: &str, v: Value) -> String {
+        build_cli_args(name, &v).unwrap_err().0
+    }
+
+    #[test]
+    fn 読み取りは読み取り専用で書き込みは破壊的と示す() {
+        for name in ["edictora_amo_pull", "edictora_amo_diff"] {
+            let a = &tool(name)["annotations"];
+            assert_eq!(
+                (a["readOnlyHint"].as_bool(), a["destructiveHint"].as_bool()),
+                (Some(true), Some(false)),
+                "{name}"
+            );
+        }
+        let a = &tool("edictora_amo_push")["annotations"];
+        assert_eq!(
+            (a["readOnlyHint"].as_bool(), a["destructiveHint"].as_bool()),
+            (Some(false), Some(true))
+        );
+    }
+
+    #[test]
+    fn 説明は英語だけで検索語を含む() {
+        for name in [
+            "edictora_amo_pull",
+            "edictora_amo_diff",
+            "edictora_amo_push",
+        ] {
+            let d = tool(name)["description"].as_str().unwrap().to_string();
+            assert!(d.is_ascii(), "{name}: {d}");
+            assert!(
+                d.contains("Firefox add-ons") && d.contains("AMO") && d.contains("listing"),
+                "{name}: {d}"
+            );
+        }
+    }
+
+    #[test]
+    fn pushはitemとconfirmが必須でwindowsのブラウザ系の引数は無い() {
+        let required: Vec<String> = tool("edictora_amo_push")["inputSchema"]["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(required, ["item", "confirm"]);
+        assert!(!property_names("edictora_amo_diff").contains(&"confirm".to_string()));
+    }
+
+    #[test]
+    fn 読み取りは項目の指定を値つきの1引数にする() {
+        assert_eq!(args("edictora_amo_diff", json!({})), ["amo", "diff"]);
+        assert_eq!(
+            args(
+                "edictora_amo_pull",
+                json!({ "items": ["my-addon", "{0f0f0f0f-0000-0000-0000-000000000000}"], "locales": ["ja", "pt_br"] })
+            ),
+            [
+                "amo",
+                "pull",
+                "--item=my-addon",
+                "--item={0f0f0f0f-0000-0000-0000-000000000000}",
+                "--locale=ja",
+                "--locale=pt-br"
+            ]
+        );
+    }
+
+    #[test]
+    fn pushは1件とconfirmがあるときだけ_yesを付ける() {
+        assert_eq!(
+            args(
+                "edictora_amo_push",
+                json!({ "item": "my-addon", "confirm": true })
+            ),
+            ["amo", "push", "--item=my-addon", "--yes"]
+        );
+        assert!(error("edictora_amo_push", json!({ "item": "my-addon" })).contains("confirm"));
+        assert!(
+            error(
+                "edictora_amo_push",
+                json!({ "item": "my-addon", "confirm": false })
+            )
+            .contains("confirm")
+        );
+        assert!(error("edictora_amo_push", json!({ "confirm": true })).contains("item"));
+        // 複数件・配列は受け付けない
+        assert!(
+            error(
+                "edictora_amo_push",
+                json!({ "items": ["a", "b"], "confirm": true })
+            )
+            .contains("not allowed")
+        );
+    }
+
+    #[test]
+    fn 不正な指定とスキーマ外の引数は通信の前に誤りにする() {
+        assert!(error("edictora_amo_diff", json!({ "items": ["a b"] })).contains("Add-ons"));
+        assert!(error("edictora_amo_diff", json!({ "items": [1] })).contains("strings"));
+        assert!(error("edictora_amo_diff", json!({ "confirm": true })).contains("not allowed"));
+        assert!(
+            error("edictora_amo_diff", json!({ "show_browser": true })).contains("not allowed")
+        );
+        assert!(error("edictora_amo_pull", json!({ "locales": ["!!"] })).contains("Locales"));
+    }
+
+    #[test]
+    fn 環境変数が無ければ通信の前に誤りの結果を返す() {
+        let replies = exchange("mcp-amo-no-env", &[call(1, "edictora_amo_diff", json!({}))]);
+        let text = by_id(&replies, 1)["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(text.contains("Exit code:"), "{text}");
+        assert!(
+            by_id(&replies, 1)["result"]["isError"] == json!(true),
+            "{text}"
+        );
+    }
 }
 
 /// Chrome Web Store API の 10 ツール（`edictora_api_*`）。CLI の `edictora api <action>` の薄い皮で、Chrome は開かない

@@ -1,6 +1,6 @@
 //! MCP サーバー（`edictora mcp`）。標準入出力で改行区切りの JSON-RPC 2.0 を話す。
 //!
-//! 目的: AI エージェント（Claude Code・Codex など）が、Chrome Web Store の掲載情報（説明文・URL）を
+//! 目的: AI エージェント（Claude Code・Codex など）が、Chrome Web Store と Firefox アドオン（AMO）の掲載情報（説明文・URL）を
 //! 直したいときに Edictora の存在に気付き、正しい使い方で呼べるようにする。
 //! 2026-11-15、別の作業の AI が Edictora を知らずに、期限切れの CWS メタデータ API を探していた。
 //! さらに CLI を使ったときは `--show-browser` を付けて、利用者の画面にウィンドウを出してしまった。
@@ -19,6 +19,8 @@
 //! - ツールの実行は 1 本の作業スレッドで 1 件ずつ行う（同じプロファイルの Chrome を同時に開かないため）。
 //!   受信はその間も続け、`notifications/cancelled` で実行中の呼び出しを中断できる（Chrome は正常終了させる）。
 //! - 標準出力には JSON-RPC のメッセージ以外を書かない（ログはファイル、Chrome の出力は捨てている）。
+//! - `edictora_amo_*`（Firefox アドオン = AMO の掲載情報）の 3 ツールも同じ薄い皮で、`amo <action>` の引数を渡す。
+//!   `push` は `item` と `confirm: true` が必須。認証は環境変数 `AMO_JWT_*` を `main` が読んで [`AmoApiSetup`] で渡す。
 //! - `edictora_api_*`（Chrome Web Store API）の 10 ツールも、同じく `CliApp::run` に `api <action>` の引数を渡す薄い皮。
 //!   Chrome は開かず、認証は環境変数 `CWS_*`（クライアント側が MCP サーバーの env に設定する）。環境変数は `main` が読んで
 //!   `serve` へ [`CwsApiSetup`] で渡す。書き込み系 6 つは `confirm: true` が無ければ CLI を呼ぶ前に誤りにする
@@ -37,6 +39,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value, json};
 
+use crate::amo_api::AmoApiSetup;
 use crate::app_paths::AppPaths;
 use crate::cancel::CancelToken;
 use crate::cli::{BrowserOpener, CliApp, exit_codes};
@@ -63,7 +66,9 @@ When something fails, investigate with the error message in the result (it inclu
 and the failure page snapshots (text files listing roles, names, values, states and rectangles of the visible elements; %LOCALAPPDATA%\\Edictora.Data\\diagnostics). \
 The edictora_api_* tools use the Chrome Web Store API (v2) instead of the dashboard: they never open Chrome, never read the config file, and authenticate with the environment variables CWS_CLIENT_ID, CWS_CLIENT_SECRET, CWS_REFRESH_TOKEN and CWS_PUBLISHER_ID (set them in the env of this MCP server on the client side, for example in Toolport; a missing variable is reported by name only). \
 They upload extension packages (ZIP), publish a draft for review (edictora_api_publish submits the uploaded draft for review), check status, cancel a pending submission, set the staged rollout percentage, roll back, and read reviews, the rating summary and metrics. They cannot read or write store listings (use edictora_diff and edictora_push). \
-Write tools need confirm: true; ask the user first. If a write tool returns exit code 6 (outcome unknown), the request may still be in flight, so wait a while, then run edictora_api_status before retrying and do not re-upload.";
+Write tools need confirm: true; ask the user first. If a write tool returns exit code 6 (outcome unknown), the request may still be in flight, so wait a while, then run edictora_api_status before retrying and do not re-upload. \
+The edictora_amo_* tools manage Firefox add-ons (AMO, addons.mozilla.org) listings from the amoAddons section of the config file: edictora_amo_pull shows the current values, edictora_amo_diff compares them with the source files, and edictora_amo_push (exactly one add-on and confirm: true) rewrites only what differs. They use the AMO API v5 instead of Chrome and authenticate with the environment variables AMO_JWT_ISSUER and AMO_JWT_SECRET (set them in the env of this MCP server on the client side; a missing variable is reported by name only). \
+AMO may publish a write immediately without a review, so ask the user before edictora_amo_push. A write is refused (exit code 4) unless the add-on is a public extension that is not disabled. Writes are never retried: after exit code 6 run edictora_amo_diff to see what was applied, and do not push again blindly.";
 
 /// 案内（英語のみ）
 fn instructions() -> &'static str {
@@ -215,9 +220,176 @@ pub fn tool_definitions() -> Vec<Value> {
             false,
         ),
     ];
-    // 掲載情報（ダッシュボード）の 5 ツールの後ろに、Chrome Web Store API の 10 ツールを並べる
+    // 掲載情報（ダッシュボード）の 5 ツールの後ろに、Chrome Web Store API の 10 ツール、AMO の 3 ツールを並べる
     tools.extend(api_tool_definitions());
+    tools.extend(amo_tool_definitions());
     tools
+}
+
+/// AMO ツールに共通の `locales`
+fn amo_locales_property(map: &mut Map<String, Value>) {
+    map.insert(
+        "locales".into(),
+        json!({
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Target locales (e.g. en-US, ja). Omit for all locales written in the config file. Only the per-locale text fields are narrowed (categories, tags, screenshots and the icon are shared by all locales)"
+        }),
+    );
+}
+
+/// Firefox add-ons (AMO) の 3 ツール（読み取り 2・書き込み 1）。CLI の `edictora amo <action>` の薄い皮で、Chrome は開かない。
+/// 説明は ASCII の英語で、「Firefox add-ons」「AMO」などの検索語を入れる
+fn amo_tool_definitions() -> Vec<Value> {
+    let mut read_props = Map::new();
+    read_props.insert(
+        "items".into(),
+        json!({
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Target add-ons (slug, GUID or numeric ID as written in the amoAddons config). Omit for all add-ons in the config file"
+        }),
+    );
+    amo_locales_property(&mut read_props);
+
+    let mut push_props = Map::new();
+    push_props.insert(
+        "item".into(),
+        json!({
+            "type": "string",
+            "description": "The add-on to update (slug, GUID or numeric ID as written in the amoAddons config). Exactly one add-on"
+        }),
+    );
+    amo_locales_property(&mut push_props);
+    push_props.insert(
+        "confirm".into(),
+        json!({
+            "type": "boolean",
+            "description": "Required to write. Must be true (set it only after the user approves). AMO may publish the changes immediately without a review"
+        }),
+    );
+
+    vec![
+        tool(
+            "edictora_amo_pull",
+            "Edictora: show Firefox add-on listing (AMO)",
+            "Firefox add-ons (AMO, addons.mozilla.org) listing: shows the current store values (name, summary, description, URLs, privacy policy, categories, tags, screenshots, icon) of the add-ons \
+             written in the amoAddons config. Uses the AMO API v5 with the environment variables AMO_JWT_ISSUER and AMO_JWT_SECRET; never opens Chrome. Read-only.",
+            read_props.clone(),
+            &[],
+            true,
+        ),
+        tool(
+            "edictora_amo_diff",
+            "Edictora: compare Firefox add-on listing (AMO)",
+            "Firefox add-ons (AMO, addons.mozilla.org) listing: compares the current store values with the source files in the config (amoAddons) and shows the differences (exit code 3 means differences found). \
+             Never opens Chrome and writes nothing. Run it before edictora_amo_push and after an unknown outcome (exit code 6).",
+            read_props,
+            &[],
+            true,
+        ),
+        tool(
+            "edictora_amo_push",
+            "Edictora: update Firefox add-on listing (AMO)",
+            "Firefox add-ons (AMO, addons.mozilla.org) listing update: rewrites only the fields, privacy policy, screenshots and icon that differ from the source files, for exactly one add-on. \
+             item and confirm: true are required. It reads and compares first, and refuses unless the add-on is a public extension that is not disabled (exit code 4). \
+             AMO may publish the changes immediately without a review. Writes are never retried: on exit code 6 (outcome unknown) run edictora_amo_diff and do not push again blindly.",
+            push_props,
+            &["item", "confirm"],
+            false,
+        ),
+    ]
+}
+
+/// AMO ツールの名前から CLI の action 名にする（AMO ツールでなければ None）
+fn amo_action_of(tool_name: &str) -> Option<&'static str> {
+    Some(match tool_name {
+        "edictora_amo_pull" => "pull",
+        "edictora_amo_diff" => "diff",
+        "edictora_amo_push" => "push",
+        _ => return None,
+    })
+}
+
+/// AMO ツールの呼び出しを CLI の引数（`amo <action> --item=... ...`）にする。
+/// 値は必ず `--opt=value` の 1 引数にする（アドオンの指定は slug なので `--yes` のような文字列も形式だけは通る。
+/// 別のオプションとして解釈させない）。push は 1 件と `confirm: true` が必須
+fn build_amo_cli_args(
+    action: &str,
+    args: &Map<String, Value>,
+) -> std::result::Result<Vec<String>, ArgumentError> {
+    let allowed: &[&str] = if action == "push" {
+        &["item", "locales", "confirm"]
+    } else {
+        &["items", "locales"]
+    };
+    if let Some(unknown) = args.keys().find(|k| !allowed.contains(&k.as_str())) {
+        return Err(ArgumentError(format!(
+            "Argument {unknown} is not allowed (allowed: {}). Showing the browser, signing in, and choosing a profile are not available from this tool",
+            allowed.join(", ")
+        )));
+    }
+    let strings = |key: &str| -> std::result::Result<Vec<String>, ArgumentError> {
+        match args.get(key) {
+            None | Some(Value::Null) => Ok(Vec::new()),
+            Some(Value::Array(a)) => a
+                .iter()
+                .map(|v| {
+                    v.as_str()
+                        .map(str::to_string)
+                        .ok_or_else(|| ArgumentError(format!("{key} must be an array of strings")))
+                })
+                .collect(),
+            Some(_) => Err(ArgumentError(format!("{key} must be an array of strings"))),
+        }
+    };
+    let mut cli: Vec<String> = vec!["amo".into(), action.into()];
+    if action == "push" {
+        let item = match args.get("item") {
+            Some(Value::String(s)) if !s.trim().is_empty() => valid_addon(s)?,
+            _ => {
+                return Err(ArgumentError(
+                    "Specify exactly one add-on to update in item".to_string(),
+                ));
+            }
+        };
+        match args.get("confirm") {
+            Some(Value::Bool(true)) => {}
+            None | Some(Value::Null) | Some(Value::Bool(false)) => {
+                return Err(ArgumentError(
+                    "Writing to AMO requires confirm: true (set it only after the user approves)"
+                        .to_string(),
+                ));
+            }
+            Some(_) => {
+                return Err(ArgumentError("confirm must be true or false".to_string()));
+            }
+        }
+        cli.push(format!("--item={item}"));
+    } else {
+        for item in strings("items")? {
+            cli.push(format!("--item={}", valid_addon(&item)?));
+        }
+    }
+    for locale in strings("locales")? {
+        cli.push(format!("--locale={}", valid_locale(&locale)?));
+    }
+    if action == "push" {
+        cli.push("--yes".into());
+    }
+    Ok(cli)
+}
+
+/// アドオンの指定（slug・GUID・数値 id）の形式を CLI に渡す前に確かめる
+fn valid_addon(value: &str) -> std::result::Result<String, ArgumentError> {
+    let v = value.trim();
+    if config::amo::is_valid_addon_ref(v) {
+        Ok(v.to_string())
+    } else {
+        Err(ArgumentError(format!(
+            "Add-ons must be given as a slug, a GUID such as {{...}} or a numeric ID: {v}"
+        )))
+    }
 }
 
 /// API ツールの引数 1 つのスキーマ
@@ -562,6 +734,9 @@ pub fn build_cli_args(
     };
     if let Some(action) = api_action_of(name) {
         return build_api_cli_args(action, args).map(Some);
+    }
+    if let Some(action) = amo_action_of(name) {
+        return build_amo_cli_args(action, args).map(Some);
     }
     let allowed: &[&str] = match name {
         "edictora_list_items" => &[],
@@ -935,7 +1110,7 @@ fn exit_code_meaning(code: i32) -> &'static str {
         }
         exit_codes::LOGIN_REQUIRED => "sign-in required",
         exit_codes::OUTCOME_UNKNOWN => {
-            "Outcome unknown or partially applied: the request may still be in flight (after a cancel, a timeout or a server error), so wait a while, then run edictora_api_status before retrying; do not re-upload"
+            "Outcome unknown or partially applied: the request may still be in flight (after a cancel, a timeout or a server error), so wait a while, then check the current state before retrying (edictora_api_status for the CWS API tools, edictora_amo_diff for the AMO tools); do not re-upload or push again blindly"
         }
         exit_codes::CANCELLED => "cancelled",
         _ => "failure",
@@ -1098,6 +1273,7 @@ fn run_tool(
     paths: &AppPaths,
     opener: &BrowserOpener<'_>,
     cws_api: &CwsApiSetup,
+    amo_api: &AmoApiSetup,
     name: &str,
     cli_args: Option<Vec<String>>,
     cancel: &CancelToken,
@@ -1113,6 +1289,7 @@ fn run_tool(
     let mut err = Vec::new();
     let code = CliApp::new(&mut out, &mut err, paths.clone(), opener)
         .with_cws_api(cws_api)
+        .with_amo_api(amo_api)
         .run(&cli_args, cancel);
     tool_result_from_cli(
         code,
@@ -1135,6 +1312,7 @@ fn execute_job(
     paths: &AppPaths,
     opener: &BrowserOpener<'_>,
     cws_api: &CwsApiSetup,
+    amo_api: &AmoApiSetup,
     name: &str,
     cli_args: Option<Vec<String>>,
     cancel: &CancelToken,
@@ -1145,7 +1323,7 @@ fn execute_job(
     // 想定外の panic で作業スレッドが止まると、以後の呼び出しに応答が返らず、
     // クライアントが上限まで待ち続ける。panic はその呼び出しの失敗として返し、次の呼び出しを受ける
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_tool(paths, opener, cws_api, name, cli_args, cancel)
+        run_tool(paths, opener, cws_api, amo_api, name, cli_args, cancel)
     }))
     .unwrap_or_else(|payload| {
         // 案内先のログに原因が残るよう、panic の内容も書く（アカウント情報は伏せる。write_line が publisherId も伏せる）
@@ -1181,7 +1359,7 @@ fn initialize_result(params: &Value) -> Value {
         "capabilities": { "tools": { "listChanged": false } },
         "serverInfo": {
             "name": "edictora",
-            "title": "Edictora (Chrome Web Store listings)",
+            "title": "Edictora (Chrome Web Store and Firefox add-ons listings)",
             "version": env!("CARGO_PKG_VERSION")
         },
         "instructions": instructions()
@@ -1227,6 +1405,7 @@ pub fn serve<R: BufRead, W: Write + Send>(
              + Sync
      ),
     cws_api: &CwsApiSetup,
+    amo_api: &AmoApiSetup,
 ) {
     let writer = Mutex::new(output);
     // 実行待ち・実行中の呼び出しの中断の合図（id → 合図）。完了したら作業スレッドが消す
@@ -1247,7 +1426,9 @@ pub fn serve<R: BufRead, W: Write + Send>(
             } in rx
             {
                 // 順序は契約: 結果の計算 → 実行中の表から削除 → 応答の送信
-                let result = execute_job(paths_ref, opener, cws_api, &name, cli_args, &cancel);
+                let result = execute_job(
+                    paths_ref, opener, cws_api, amo_api, &name, cli_args, &cancel,
+                );
                 worker_running
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())

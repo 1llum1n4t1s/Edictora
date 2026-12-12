@@ -4,6 +4,8 @@
 //! 画面へ出す文字列にも publisherId が混ざらないよう、エラーは `logging::redact` を通して出す。
 //! 進捗は標準エラー、結果は標準出力へ出す（スクリプトから扱いやすくする）。
 
+pub mod amo;
+pub mod amo_args;
 pub mod api;
 pub mod api_args;
 pub mod args;
@@ -15,6 +17,7 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
+use crate::amo_api::AmoApiSetup;
 use crate::app_paths::AppPaths;
 use crate::cancel::CancelToken;
 use crate::config::{self, EdictoraConfig};
@@ -107,6 +110,8 @@ pub struct CliApp<'a> {
     update_source_override: Option<String>,
     /// `api` で使う接続先と環境変数の値（main が作って渡す。None なら API は使えない）
     cws_api: Option<&'a CwsApiSetup>,
+    /// `amo` で使う接続先と環境変数の値（main が作って渡す。None なら AMO は使えない）
+    amo_api: Option<&'a AmoApiSetup>,
 }
 
 impl<'a> CliApp<'a> {
@@ -126,7 +131,14 @@ impl<'a> CliApp<'a> {
             update_runner: &refuse_update,
             update_source_override: None,
             cws_api: None,
+            amo_api: None,
         }
+    }
+
+    /// `amo` で使う接続先と環境変数の値を渡す（扱いは [`CliApp::with_cws_api`] と同じ）
+    pub fn with_amo_api(mut self, setup: &'a AmoApiSetup) -> CliApp<'a> {
+        self.amo_api = Some(setup);
+        self
     }
 
     /// `update` で使う更新処理と、配信元を差し替える値（環境変数 EDICTORA_UPDATE_URL の値）を渡す。
@@ -194,6 +206,8 @@ impl<'a> CliApp<'a> {
             CliCommandKind::Update => return self.update(cancel),
             // API も設定を読まず Chrome を開かない（設定が壊れていても使える）
             CliCommandKind::Api => return self.run_api(&command, cancel),
+            // AMO は設定（amoAddons）を読むが Chrome・プロファイルは使わない
+            CliCommandKind::Amo => return self.run_amo(&command, cancel),
             _ => {}
         }
 
@@ -289,7 +303,8 @@ impl<'a> CliApp<'a> {
             CliCommandKind::Help
             | CliCommandKind::Version
             | CliCommandKind::Update
-            | CliCommandKind::Api => Ok(exit_codes::USAGE),
+            | CliCommandKind::Api
+            | CliCommandKind::Amo => Ok(exit_codes::USAGE),
         };
         match result {
             Ok(code) => code,
