@@ -6,7 +6,7 @@
 
 [English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [한국어](README.ko.md) | [Español](README.es.md) | [Français](README.fr.md) | Deutsch | [Português (Brasil)](README.pt-BR.md)
 
-**Ein Windows-Tool, das Ihre Chrome-Web-Store-Einträge (Beschreibung und URLs) anhand von Quelldateien aus dem Repository der jeweiligen Erweiterung gesammelt ausliest, vergleicht und aktualisiert.**
+**Ein Windows-Tool, das Ihre Einträge im Chrome Web Store und bei Firefox-Add-ons (AMO) (Beschreibung, URLs usw.) anhand von Quelldateien aus dem Repository der jeweiligen Erweiterung gesammelt ausliest, vergleicht und aktualisiert.**
 
 Die öffentliche Chrome-Web-Store-API (CWS, v2) bietet keine Möglichkeit, Store-Einträge zu lesen oder zu schreiben, und Chrome erlaubt Erweiterungen nicht, CWS-Seiten zu bedienen.
 Edictora steuert stattdessen über das Chrome DevTools Protocol (CDP) eine Chrome-Instanz mit eigenem Profil und bearbeitet das Developer Dashboard mit denselben Eingaben, die auch ein Mensch verwenden würde.
@@ -25,6 +25,7 @@ Es läuft als einzelnes Befehlszeilenwerkzeug (`edictora.exe`), ist in Rust gesc
 - **Bilder**: Hat ein Eintrag in der Konfiguration `images`, behandeln `pull`, `diff` und `push` auch seine Store-Bilder (Shop-Symbol, Screenshots, kleine Werbekachel und Marquee). Mit `--only text|images|privacy` und `--image-scope all|global|localized` lässt sich das eingrenzen.
 - **Registerkarte „Datenschutz“**: Hat ein Eintrag in der Konfiguration `privacy`, behandeln `pull`, `diff` und `push` auch die Registerkarte „Datenschutz“ des Dashboards (Privacy practices: Beschreibung des einzigen Zwecks, Begründung jeder Berechtigung und Angaben zur Datennutzung). Mit `--only privacy` lässt sich das eingrenzen. Es wird nur als Entwurf gespeichert und nie zur Prüfung eingereicht.
 - **submit**: reicht ein Element zur Prüfung ein. Die Einstellung „Nach der Prüfung automatisch veröffentlichen“ wird dabei nicht geändert.
+- **amo**: verwaltet ohne Chrome die Einträge von Firefox-Add-ons über die AMO-API v5 (`amo pull` / `amo diff` / `amo push`; Schreibvorgänge erfordern genau ein `--item` und `--yes`).
 - **api**: ruft die Chrome Web Store API direkt auf, ohne Chrome zu öffnen (Hochladen, Veröffentlichen, Status, Statistiken usw.; Schreibvorgänge erfordern `--yes`).
 - **login**: öffnet Chrome mit dem eigenen Profil, damit Sie sich selbst bei Google anmelden können.
 - **update**: lädt eine neuere Version herunter und installiert sie, falls es eine gibt. Bei einer Installation mit Setup läuft das außerdem automatisch bei Ihrer Windows-Anmeldung; die Portable-Version aktualisieren Sie manuell mit `current\edictora.exe update`.
@@ -203,11 +204,11 @@ edictora submit --item <id> --yes               # Submit one item for review
 |---|---|
 | 0 | Erfolg (keine Unterschiede) |
 | 1 | Laufzeitfehler (eine Dashboard-Operation ist fehlgeschlagen, Abweichung bei der Prüfung, dasselbe Chrome-Profil wird von einem anderen edictora verwendet usw.) |
-| 2 | Ungültige Argumente oder Konfiguration oder fehlende bzw. ungültige Umgebungsvariablen für `api` (Chrome wird nicht geöffnet) |
+| 2 | Ungültige Argumente oder Konfiguration oder fehlende bzw. ungültige Umgebungsvariablen `CWS_*` (`api`) / `AMO_JWT_*` (`amo`) (Chrome wird nicht geöffnet) |
 | 3 | Unterschiede gefunden (`diff` oder `push` ohne `--yes`) |
-| 4 | Schreibvorgang abgebrochen (Prüfung ausstehend oder der Status konnte nicht ermittelt werden) |
+| 4 | Schreibvorgang abgebrochen (Prüfung ausstehend oder der Status konnte nicht ermittelt werden; bei `amo`: keine öffentliche, aktivierte Erweiterung – mit `amo diff` prüfen) |
 | 5 | Anmeldung erforderlich (das automatische Warten auf die Anmeldung wurde nicht abgeschlossen, oder die Anmeldung ist mitten in der Arbeit abgelaufen; bei erneutem Ausführen wird bei Bedarf ein Anmeldefenster geöffnet) |
-| 6 | Ergebnis unbekannt oder nur teilweise übernommen (nur Schreibvorgänge von `api`; vor einem neuen Versuch mit `api status` prüfen) |
+| 6 | Ergebnis unbekannt oder nur teilweise übernommen (nur Schreibvorgänge von `api` und `amo`; vor einem neuen Versuch mit `api status` / `amo diff` prüfen) |
 | 130 | Unterbrochen (Strg+C) |
 
 Fortschrittsmeldungen gehen an die Standardfehlerausgabe, Ergebnisse an die Standardausgabe.
@@ -312,8 +313,10 @@ Wenn Sie ein MCP-Gateway verwenden (etwa Toolport), registrieren Sie denselben B
 | `edictora_pull` | Zeigt die aktuellen Werte (nur lesend) |
 | `edictora_push` | Schreibt abweichende Felder um und speichert sie als Entwurf. Ohne `confirm: true` zeigt es die Unterschiede und hält an (ein Probelauf). |
 | `edictora_submit` | Reicht ein Element zur Prüfung ein. `item` und `confirm: true` sind erforderlich. |
+| `edictora_amo_*` (3) | Einträge von Firefox-Add-ons (AMO): `edictora_amo_pull`, `edictora_amo_diff` (nur lesend) und `edictora_amo_push` (erfordert `item` und `confirm: true`). `AMO_JWT_ISSUER` / `AMO_JWT_SECRET` werden im env des MCP-Servers gesetzt |
 | `edictora_api_*` (10) | Chrome Web Store API: `status` `upload` `publish` `upload_and_publish` `cancel_submission` `deploy_percentage` `rollback` `reviews` `rating_summary` `metrics`. Die 6 schreibenden Tools erfordern `confirm: true` (`rollback` nicht mit `validateOnly: true`). |
 
+- Es gibt insgesamt 18 Tools (Einträge 5, `edictora_amo_*` 3, `edictora_api_*` 10).
 - Die API-Tools lesen die Variablen `CWS_*` aus der env des MCP-Servers. Die direkte Registrierung durch Setup bei Claude Code und Codex setzt diese env nicht, sodass die API-Tools mit dieser Registrierung mit Exitcode 2 enden. Ergänzen Sie `CWS_*` in der env des Registrierungseintrags (zum Beispiel in Toolport).
 
 - Die Tools führen denselben Code wie die CLI aus, mit denselben Schutzmechanismen und Exitcodes. Jedes Ergebnis beginnt mit dem Exitcode und seiner Bedeutung. „Unterschiede gefunden“ (3) gilt nicht als Fehler.
@@ -321,6 +324,34 @@ Wenn Sie ein MCP-Gateway verwenden (etwa Toolport), registrieren Sie denselben B
 - Ist Ihre Anmeldung abgelaufen, öffnet Edictora auf Ihrem Bildschirm ein Chrome-Fenster zur Anmeldung, wartet, bis Sie fertig sind (höchstens 10 Minuten), und setzt dann den Tool-Aufruf fort. Wird sie nicht abgeschlossen, fordert das Tool Sie auf, `edictora login` in einem Terminal auszuführen.
 - Aufrufe laufen nacheinander in der Reihenfolge ihres Eingangs. Einen laufenden Aufruf können Sie mit `notifications/cancelled` abbrechen.
 - Ein `diff` über alle Elemente kann einige Minuten dauern, daher sollten Sie Ihrem Client ein großzügiges Timeout geben.
+
+## Firefox-Add-ons (AMO)
+
+`edictora amo pull|diff|push [--item <addon>]... [--locale <Code>]... [--config <Datei>]` verwaltet die Einträge von Firefox-Add-ons auf addons.mozilla.org über die AMO-API v5. Es verwendet weder Chrome noch ein eigenes Profil noch eine Anmeldung. Die Konfiguration steht in `amoAddons[]` derselben `config.json` (unabhängig von `items[]`; weggelassene Felder werden nie angefasst, ein leerer String ist ein Fehler).
+
+```jsonc
+{
+  "amoAddons": [{
+    "addon": "my-addon",              // Slug, GUID oder numerische ID
+    "baseDir": "D:\\Dev\\MyExtension",
+    "locales": { "en-US": {
+      "name": "My Addon", "summary": "Does one thing well.",
+      "description": { "file": "store/en.md", "sectionStart": "^# Description", "sectionEnd": "^# " },
+      "homepage": "https://example.com/", "supportUrl": "https://example.com/support",
+      "supportEmail": "support@example.com", "privacyPolicy": { "file": "PRIVACY.md" }
+    }},
+    "categories": ["bookmarks"], "tags": ["notes"],
+    "screenshots": [{ "file": "shots/1.png", "caption": { "en-US": "Main view" } }],
+    "icon": "icons/icon-128.png"
+  }]
+}
+```
+
+- Die Authentifizierung nutzt die Umgebungsvariablen `AMO_JWT_ISSUER` und `AMO_JWT_SECRET` (Ihr AMO-API-Schlüssel). Der Endpunkt lässt sich nicht ändern. Fehlen sie oder sind sie ungültig, stoppt das Programm vor jeder Anfrage mit Exitcode 2. Pro Anfrage wird ein JWT erzeugt; beim Laden von Bildern wird es nie mitgeschickt.
+- `pull` und `diff` zeigen nur an. `diff` endet mit 3 bei Unterschieden und mit 1, wenn ein Feld nicht vergleichbar ist (etwa ein Symbol in anderer Größe).
+- `push` erfordert genau ein `--item` und `--yes`, liest und vergleicht immer zuerst und schreibt nur in öffentliche, nicht deaktivierte Erweiterungen (sonst Exitcode 4). Reihenfolge: Felder, Datenschutzerklärung, Screenshots (anlegen, umsortieren, übrige löschen), Symbol; danach wird zur Prüfung neu gelesen. **AMO kann diese Änderungen sofort und ohne Prüfung veröffentlichen.**
+- Exitcode 6 (Ergebnis unbekannt oder teilweise angewendet) bedeutet: vor einem erneuten Versuch `edictora amo diff` ausführen. Schreibvorgänge werden nie automatisch wiederholt.
+- Noch nicht mit der echten AMO-API geprüft (zum Beispiel das Löschen von Vorschaubildern, Bild-Hosts und die Verkleinerung des Symbols).
 
 ## Schutzmechanismen
 

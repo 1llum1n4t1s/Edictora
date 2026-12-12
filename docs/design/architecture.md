@@ -22,7 +22,8 @@
 | `install/` | Velopack のフック（`hooks.rs`）、HKCU の Run・PATH（`registry.rs`）、Claude Code・Codex への MCP 自動登録・解除（`connect.rs`・`toolport.rs`） |
 | `services.rs` | pull・diff・push・submit の手順と中止判断 |
 | `cli/` | 引数解析・実行と終了コード・差分表示・再ログイン（`relogin.rs`）、`api` の引数解析（`api_args.rs`）と実行（`api.rs`） |
-| `mcp/` | MCP サーバー（15 ツール）。ツールの中身は `CliApp::run` を呼んで出力をメモリで受けるだけ。[MCP サーバー](mcp-server.md) |
+| `amo_api/`・`amo/` | Firefox アドオン（AMO API v5）のクライアントと手順（`edictora amo`）。Chrome は使わない。[Firefox アドオン API](amo-api.md) |
+| `mcp/` | MCP サーバー（18 ツール）。ツールの中身は `CliApp::run` を呼んで出力をメモリで受けるだけ。[MCP サーバー](mcp-server.md) |
 | `i18n.rs` | 利用者向け出力の表示言語の決定と、辞書（`locales/<タグ>.json`）をキーで引く `tr!` / `trs!`。[表示言語](display-language.md) |
 | `redirect.rs` | MSIX 内のアプリからの保存先リダイレクトの検出と案内。[リダイレクト](storage-redirect.md) |
 | `logging.rs` ほか | ログ（publisherId を伏せる）、保存先（`AppPaths`）、エラー型、Ctrl+C |

@@ -6,7 +6,7 @@
 
 [English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | 한국어 | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Português (Brasil)](README.pt-BR.md)
 
-**각 확장 프로그램의 저장소에 보관한 원본 파일을 바탕으로, Chrome Web Store 등록 정보(설명과 URL)를 일괄적으로 읽고, 비교하고, 업데이트하는 Windows용 도구입니다.**
+**각 확장 프로그램의 저장소에 보관한 원본 파일을 바탕으로, Chrome Web Store와 Firefox 부가 기능(AMO) 등록 정보(설명과 URL 등)를 일괄적으로 읽고, 비교하고, 업데이트하는 Windows용 도구입니다.** (Firefox 부가 기능은 `edictora amo`로 다루며, Chrome을 쓰지 않고 AMO API v5를 직접 호출합니다.)
 
 공개된 Chrome Web Store(CWS) API(v2)에는 등록 정보를 읽거나 쓰는 기능이 없고, Chrome은 확장 프로그램이 CWS 페이지를 조작하는 것도 허용하지 않습니다.
 그래서 Edictora는 전용 프로필의 Chrome을 Chrome DevTools Protocol(CDP)로 제어하고, 사람이 하는 것과 같은 입력으로 개발자 대시보드를 편집합니다.
@@ -25,6 +25,7 @@
 - **이미지**: 설정의 항목에 `images`가 있으면 `pull`, `diff`, `push`가 스토어 이미지(스토어 아이콘, 스크린샷, 작은 프로모션 타일, 마키)도 다룹니다. `--only text|images|privacy`와 `--image-scope all|global|localized`로 범위를 좁힐 수 있습니다.
 - **'개인정보 보호' 탭**: 설정의 항목에 `privacy`가 있으면 `pull`, `diff`, `push`가 대시보드의 '개인정보 보호' 탭(Privacy practices: 단일 목적 설명, 권한별 사유, 데이터 사용 공개)도 다룹니다. `--only privacy`로 범위를 좁힐 수 있습니다. 임시 저장까지만 하며 심사에는 제출하지 않습니다.
 - **submit**: 항목 하나를 심사에 제출합니다. "심사 후 자동으로 게시" 설정은 변경하지 않습니다.
+- **amo**: Chrome을 열지 않고 AMO API v5로 Firefox 부가 기능 등록 정보를 `amo pull` / `amo diff` / `amo push`로 다룹니다(쓰기에는 `--item` 정확히 1개와 `--yes`가 필요).
 - **api**: Chrome을 열지 않고 Chrome Web Store API를 직접 호출합니다(업로드, 게시, 상태, 통계 등. 쓰기 작업에는 `--yes`가 필요).
 - **login**: 전용 프로필로 Chrome을 열어 Google에 직접 로그인할 수 있게 합니다.
 - **update**: 새 버전이 있으면 다운로드하여 설치합니다. Setup으로 Edictora를 설치한 경우에는 Windows에 로그인할 때도 자동으로 실행됩니다. Portable 버전은 `current\edictora.exe update`로 직접 업데이트할 수 있습니다.
@@ -203,11 +204,11 @@ edictora submit --item <id> --yes               # Submit one item for review
 |---|---|
 | 0 | 성공(차이 없음) |
 | 1 | 실행 오류(대시보드 조작 실패, 검증 불일치, 같은 Chrome 프로필을 다른 edictora가 사용 중 등) |
-| 2 | 잘못된 인수 또는 설정, 또는 `api`의 환경 변수 누락·오류(Chrome을 열지 않음) |
+| 2 | 잘못된 인수 또는 설정, 또는 `api`의 `CWS_*`·`amo`의 `AMO_JWT_*` 환경 변수 누락·오류(Chrome을 열지 않음) |
 | 3 | 차이 있음(`diff`, 또는 `--yes` 없는 `push`) |
-| 4 | 쓰기 중단(심사 대기 중이거나 상태를 확인할 수 없음) |
+| 4 | 쓰기 중단(심사 대기 중이거나 상태를 확인할 수 없음. `amo`에서는 공개되고 활성화된 확장 프로그램이 아닐 때이며 `amo diff`로 확인) |
 | 5 | 로그인 필요(자동 로그인 대기가 끝나지 않았거나 작업 도중 로그인이 만료됨. 다시 실행하면 필요할 때 로그인 창이 열립니다) |
-| 6 | 결과를 알 수 없거나 일부만 반영되었을 수 있음(`api` 쓰기에만 해당. 다시 실행하기 전에 `api status`로 확인) |
+| 6 | 결과를 알 수 없거나 일부만 반영되었을 수 있음(`api`·`amo` 쓰기에만 해당. 다시 실행하기 전에 `api status` / `amo diff`로 확인) |
 | 130 | 중단됨(Ctrl+C) |
 
 진행 상황은 표준 오류로, 결과는 표준 출력으로 나옵니다.
@@ -312,8 +313,10 @@ MCP 게이트웨이(Toolport 등)를 사용한다면, 게이트웨이에도 같�
 | `edictora_pull` | 현재 값을 표시합니다(읽기 전용) |
 | `edictora_push` | 차이가 있는 필드를 다시 쓰고 초안으로 저장합니다. `confirm: true`가 없으면 차이만 표시하고 중지합니다(드라이 런). |
 | `edictora_submit` | 항목 하나를 심사에 제출합니다. `item`과 `confirm: true`가 필요합니다. |
+| `edictora_amo_*`(3개) | Firefox 부가 기능(AMO) 등록 정보: `edictora_amo_pull`, `edictora_amo_diff`(읽기 전용), `edictora_amo_push`(`item`과 `confirm: true` 필수). 인증용 `AMO_JWT_ISSUER` / `AMO_JWT_SECRET`은 MCP 서버의 env에 설정합니다 |
 | `edictora_api_*`(10개) | Chrome Web Store API: `status` `upload` `publish` `upload_and_publish` `cancel_submission` `deploy_percentage` `rollback` `reviews` `rating_summary` `metrics`. 쓰기 도구 6개에는 `confirm: true`가 필요합니다(`rollback`은 `validateOnly: true`이면 불필요). |
 
+- 도구는 모두 18개입니다(등록 정보 5개, `edictora_amo_*` 3개, `edictora_api_*` 10개).
 - API 도구는 MCP 서버의 env에서 환경 변수 `CWS_*`를 읽습니다. Setup이 Claude Code와 Codex에 직접 등록할 때는 env가 설정되지 않으므로, 그렇게 등록하면 API 도구는 종료 코드 2로 끝납니다. Toolport 등의 등록 항목 env에 `CWS_*`를 추가하세요.
 
 - 이 도구들은 CLI와 같은 코드, 같은 안전장치, 같은 종료 코드를 사용합니다. 각 결과는 종료 코드와 그 의미로 시작합니다. 차이 있음(3)은 오류로 취급하지 않습니다.
@@ -321,6 +324,34 @@ MCP 게이트웨이(Toolport 등)를 사용한다면, 게이트웨이에도 같�
 - 로그인이 만료되면 Edictora가 사용자의 화면에 로그인용 Chrome을 열고 로그인이 끝날 때까지(최대 10분) 기다린 뒤 도구 호출을 이어서 처리합니다. 끝나지 않으면 도구가 터미널에서 `edictora login`을 실행하라고 안내합니다.
 - 호출은 한 번에 하나씩 순서대로 실행됩니다. 실행 중인 호출은 `notifications/cancelled`로 취소할 수 있습니다.
 - 모든 항목에 대한 `diff`는 몇 분이 걸릴 수 있으므로, 클라이언트의 시간 제한을 넉넉하게 설정하십시오.
+
+## Firefox 부가 기능(AMO)
+
+`edictora amo pull|diff|push [--item <addon>]... [--locale <코드>]... [--config <파일>]`는 AMO API v5로 addons.mozilla.org의 Firefox 부가 기능 등록 정보를 다룹니다. Chrome, 전용 프로필, 로그인을 쓰지 않습니다. 설정은 같은 `config.json`의 `amoAddons[]`에 씁니다(`items[]`와 독립이며, 쓰지 않은 항목은 건드리지 않고 빈 문자열은 오류입니다).
+
+```jsonc
+{
+  "amoAddons": [{
+    "addon": "my-addon",              // slug, GUID 또는 숫자 id
+    "baseDir": "D:\\Dev\\MyExtension",
+    "locales": { "en-US": {
+      "name": "My Addon", "summary": "Does one thing well.",
+      "description": { "file": "store/en.md", "sectionStart": "^# Description", "sectionEnd": "^# " },
+      "homepage": "https://example.com/", "supportUrl": "https://example.com/support",
+      "supportEmail": "support@example.com", "privacyPolicy": { "file": "PRIVACY.md" }
+    }},
+    "categories": ["bookmarks"], "tags": ["notes"],
+    "screenshots": [{ "file": "shots/1.png", "caption": { "en-US": "Main view" } }],
+    "icon": "icons/icon-128.png"
+  }]
+}
+```
+
+- 인증은 환경 변수 `AMO_JWT_ISSUER`와 `AMO_JWT_SECRET`(AMO API 키)을 씁니다. 엔드포인트는 바꿀 수 없습니다. 누락되거나 잘못되면 요청을 보내기 전에 종료 코드 2로 멈춥니다. JWT는 요청마다 만들며 이미지를 가져올 때는 붙이지 않습니다.
+- `pull`과 `diff`는 표시만 합니다. `diff`는 차이가 있으면 종료 코드 3, 비교할 수 없는 항목(다른 크기로 제공된 아이콘 등)이 있으면 1입니다.
+- `push`는 `--item`을 정확히 1개와 `--yes`가 필요하며, 항상 먼저 읽고 비교한 뒤 공개 상태이고 비활성화되지 않은 확장 프로그램에만 씁니다(그 외는 종료 코드 4). 순서는 각 항목 → 개인정보처리방침 → 스크린샷(생성 → 순서 변경 → 불필요한 것 삭제) → 아이콘이며, 쓴 뒤에 다시 읽어 확인합니다. **AMO에 쓰면 심사 없이 즉시 공개될 수 있습니다.**
+- 종료 코드 6(결과 불명 또는 일부만 반영)이면 다시 실행하기 전에 `edictora amo diff`로 확인하세요. 쓰기는 자동으로 재시도하지 않습니다.
+- 실제 AMO API에서는 아직 확인하지 않았습니다(미리보기 삭제, 이미지 호스트, 아이콘 축소 등).
 
 ## 안전장치
 

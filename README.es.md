@@ -6,7 +6,7 @@
 
 [English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [한국어](README.ko.md) | Español | [Français](README.fr.md) | [Deutsch](README.de.md) | [Português (Brasil)](README.pt-BR.md)
 
-**Una herramienta para Windows que lee, compara y actualiza en bloque las fichas de Chrome Web Store (descripción y URL) de sus extensiones, usando archivos de origen que se guardan en el repositorio de cada extensión.**
+**Una herramienta para Windows que lee, compara y actualiza en bloque las fichas de Chrome Web Store y de los complementos de Firefox (AMO) (descripción, URL, etc.) de sus extensiones, usando archivos de origen que se guardan en el repositorio de cada extensión.**
 
 La API pública (v2) de Chrome Web Store (CWS) no permite leer ni escribir las fichas de la tienda, y Chrome no deja que las extensiones operen sobre las páginas de CWS.
 Por eso Edictora controla una instancia de Chrome con un perfil dedicado mediante el Chrome DevTools Protocol (CDP) y edita el Panel para desarrolladores con las mismas entradas que usaría una persona.
@@ -25,6 +25,7 @@ Funciona como una única herramienta de línea de comandos (`edictora.exe`). Est
 - **Imágenes**: si un elemento tiene `images` en la configuración, `pull`, `diff` y `push` también tratan sus imágenes de la ficha (icono de la tienda, capturas de pantalla, mosaico promocional pequeño y marquee). Acótelas con `--only text|images|privacy` y `--image-scope all|global|localized`.
 - **Pestaña Privacidad**: si un elemento tiene `privacy` en la configuración, `pull`, `diff` y `push` también tratan la pestaña «Privacidad» del panel (Privacy practices: descripción del propósito único, justificación de cada permiso y declaración del uso de datos). Acótela con `--only privacy`. Solo se guarda como borrador; nunca se envía a revisión.
 - **submit**: envía un elemento a revisión. No cambia el ajuste «publicar automáticamente tras la revisión».
+- **amo**: sin abrir Chrome, gestiona las fichas de complementos de Firefox con la API v5 de AMO (`amo pull` / `amo diff` / `amo push`; las escrituras exigen exactamente un `--item` y `--yes`).
 - **api**: llama directamente a la API de Chrome Web Store sin abrir Chrome (subida, publicación, estado, estadísticas, etc.; las escrituras requieren `--yes`).
 - **login**: abre Chrome con el perfil dedicado para que inicie sesión en Google usted mismo.
 - **update**: descarga e instala una versión más reciente, si la hay. Si instaló Edictora con Setup, también se ejecuta automáticamente cuando inicia sesión en Windows; la versión Portable se actualiza manualmente con `current\edictora.exe update`.
@@ -203,11 +204,11 @@ edictora submit --item <id> --yes               # Submit one item for review
 |---|---|
 | 0 | Correcto (sin diferencias) |
 | 1 | Error de ejecución (falló una operación del panel, la verificación no coincide, otro edictora está usando el mismo perfil de Chrome, etc.) |
-| 2 | Argumentos o configuración no válidos, o variables de entorno de `api` ausentes o no válidas (no se abre Chrome) |
+| 2 | Argumentos o configuración no válidos, o variables de entorno `CWS_*` de `api` / `AMO_JWT_*` de `amo` ausentes o no válidas (no se abre Chrome) |
 | 3 | Se encontraron diferencias (`diff`, o `push` sin `--yes`) |
-| 4 | Escritura interrumpida (revisión pendiente, o no se pudo determinar el estado) |
+| 4 | Escritura interrumpida (revisión pendiente, o no se pudo determinar el estado; en `amo`, no es una extensión pública y habilitada: compruébelo con `amo diff`) |
 | 5 | Se requiere iniciar sesión (la espera automática de inicio de sesión no se completó, o la sesión caducó a mitad del trabajo; al ejecutarlo de nuevo se abre una ventana de inicio de sesión si hace falta) |
-| 6 | Resultado desconocido o aplicado solo en parte (solo escrituras de `api`; compruébelo con `api status` antes de reintentar) |
+| 6 | Resultado desconocido o aplicado solo en parte (solo escrituras de `api` y `amo`; compruébelo con `api status` / `amo diff` antes de reintentar) |
 | 130 | Interrumpido (Ctrl+C) |
 
 El progreso se envía a la salida de error estándar y los resultados a la salida estándar.
@@ -312,8 +313,10 @@ Si usa una pasarela MCP (como Toolport), registre en ella el mismo comando (stdi
 | `edictora_pull` | Muestra los valores actuales (solo lectura) |
 | `edictora_push` | Reescribe los campos que difieren y los guarda como borrador. Sin `confirm: true`, muestra las diferencias y se detiene (una simulación). |
 | `edictora_submit` | Envía un elemento a revisión. Se requieren `item` y `confirm: true`. |
+| `edictora_amo_*` (3) | Fichas de complementos de Firefox (AMO): `edictora_amo_pull`, `edictora_amo_diff` (solo lectura) y `edictora_amo_push` (requiere `item` y `confirm: true`). Las variables `AMO_JWT_ISSUER` / `AMO_JWT_SECRET` se configuran en el env del servidor MCP |
 | `edictora_api_*` (10) | API de Chrome Web Store: `status` `upload` `publish` `upload_and_publish` `cancel_submission` `deploy_percentage` `rollback` `reviews` `rating_summary` `metrics`. Las 6 herramientas de escritura requieren `confirm: true` (`rollback` no, con `validateOnly: true`). |
 
+- Hay 18 herramientas en total (fichas 5, `edictora_amo_*` 3, `edictora_api_*` 10).
 - Las herramientas de API leen las variables `CWS_*` del env del servidor MCP. El registro directo que hace Setup en Claude Code y Codex no define ese env, así que con ese registro las herramientas de API terminan con el código de salida 2. Añada `CWS_*` al env de la entrada de registro (por ejemplo, en Toolport).
 
 - Las herramientas ejecutan el mismo código que la CLI, con las mismas salvaguardas y los mismos códigos de salida. Cada resultado empieza con el código de salida y su significado. Que se encuentren diferencias (3) no se trata como un error.
@@ -321,6 +324,34 @@ Si usa una pasarela MCP (como Toolport), registre en ella el mismo comando (stdi
 - Si su inicio de sesión ha caducado, Edictora abre en su pantalla una ventana de Chrome para iniciar sesión, espera a que termine (hasta 10 minutos) y luego continúa con la llamada a la herramienta. Si no se completa, la herramienta le pide que ejecute `edictora login` en un terminal.
 - Las llamadas se ejecutan de una en una, en orden. Puede cancelar una llamada en curso con `notifications/cancelled`.
 - Un `diff` sobre todos los elementos puede tardar unos minutos, así que dé a su cliente un tiempo de espera generoso.
+
+## Complementos de Firefox (AMO)
+
+`edictora amo pull|diff|push [--item <addon>]... [--locale <código>]... [--config <archivo>]` gestiona las fichas de complementos de Firefox en addons.mozilla.org mediante la API v5 de AMO. No usa Chrome, perfil dedicado ni inicio de sesión. La configuración está en `amoAddons[]` del mismo `config.json` (independiente de `items[]`; los campos omitidos no se tocan y una cadena vacía es un error).
+
+```jsonc
+{
+  "amoAddons": [{
+    "addon": "my-addon",              // slug, GUID o id numérico
+    "baseDir": "D:\\Dev\\MyExtension",
+    "locales": { "en-US": {
+      "name": "My Addon", "summary": "Does one thing well.",
+      "description": { "file": "store/en.md", "sectionStart": "^# Description", "sectionEnd": "^# " },
+      "homepage": "https://example.com/", "supportUrl": "https://example.com/support",
+      "supportEmail": "support@example.com", "privacyPolicy": { "file": "PRIVACY.md" }
+    }},
+    "categories": ["bookmarks"], "tags": ["notes"],
+    "screenshots": [{ "file": "shots/1.png", "caption": { "en-US": "Main view" } }],
+    "icon": "icons/icon-128.png"
+  }]
+}
+```
+
+- La autenticación usa las variables de entorno `AMO_JWT_ISSUER` y `AMO_JWT_SECRET` (su clave de API de AMO). El punto de conexión no se puede cambiar. Si faltan o no son válidas, se detiene con el código de salida 2 antes de enviar nada. Se crea un JWT por solicitud y nunca se envía al descargar imágenes.
+- `pull` y `diff` solo muestran. `diff` termina con 3 si hay diferencias y con 1 si un campo no se puede comparar (por ejemplo, un icono servido en otro tamaño).
+- `push` exige exactamente un `--item` y `--yes`, siempre lee y compara primero, y solo escribe en extensiones públicas y no deshabilitadas (si no, código 4). Orden: campos, política de privacidad, capturas (crear, reordenar, borrar las sobrantes) e icono; después vuelve a leer para verificar. **AMO puede publicar estos cambios al instante, sin revisión.**
+- El código 6 (resultado desconocido o aplicado en parte) significa que debe ejecutar `edictora amo diff` antes de reintentar. Las escrituras nunca se reintentan automáticamente.
+- Aún no se ha verificado con la API real de AMO (por ejemplo, borrado de vistas previas, hosts de imágenes y reducción del icono).
 
 ## Salvaguardas
 

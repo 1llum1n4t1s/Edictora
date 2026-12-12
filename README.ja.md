@@ -6,7 +6,7 @@
 
 [English](README.md) | 日本語 | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [한국어](README.ko.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Português (Brasil)](README.pt-BR.md)
 
-**Chrome Web Store の掲載情報（説明文・URL）を、各リポジトリの正本ファイルから一括で読み出し・比較・更新する Windows ツール**
+**Chrome Web Store と Firefox アドオン（AMO）の掲載情報（説明文・URL など）を、各リポジトリの正本ファイルから一括で読み出し・比較・更新する Windows ツール**（Firefox アドオンは `edictora amo`。Chrome は使わず AMO API v5 を直接呼びます）
 
 Chrome Web Store（CWS）の公開 API（v2）には、掲載情報の読み書きがありません。拡張機能から CWS のページを操作することも Chrome が許可しません。
 Edictora は、専用プロファイルの Chrome を Chrome DevTools Protocol（CDP）で操作し、デベロッパー ダッシュボードの画面を人と同じ入力で書き換えます。
@@ -25,6 +25,7 @@ Edictora は、専用プロファイルの Chrome を Chrome DevTools Protocol�
 - **画像**: 設定のアイテムに `images` があれば、`pull`・`diff`・`push` はストアの掲載画像（ショップ アイコン・スクリーンショット・小タイル・マーキー）も扱います。`--only text|images|privacy` と `--image-scope all|global|localized` で絞れます。
 - **「プライバシー」タブ**: 設定のアイテムに `privacy` があれば、`pull`・`diff`・`push` はダッシュボードの「プライバシー」タブ（Privacy practices: 単一用途の説明・権限ごとの正当性・データ使用の開示）も扱います。`--only privacy` で絞れます。下書き保存までで、審査には送信しません。
 - **submit** — 1 件ずつ審査に送信する（「審査の合格後に自動的に公開する」の設定は変更しません）
+- **amo** — Chrome を開かずに AMO API v5 で Firefox アドオンの掲載情報を `amo pull` / `amo diff` / `amo push` する（書き込みは `--item` 1 件と `--yes` が必要）
 - **api** — Chrome を開かずに Chrome Web Store API を直接呼ぶ（アップロード・公開・状況・統計など。書き込みは `--yes` が必要）
 - **login** — 専用プロファイルの Chrome を開き、Google へのログインを利用者に行ってもらう
 - **update** — 新しい版があればダウンロードして差し替える（ログオン時の自動更新は Setup でインストールしたときだけ。Portable 版も `current\edictora.exe update` で手動で更新できる）
@@ -205,11 +206,11 @@ edictora submit --item <id> --yes               # 1 件を審査に送信
 |---|---|
 | 0 | 成功（差分なし） |
 | 1 | 実行時エラー（画面操作の失敗・照合の不一致・同じ Chrome プロファイルを別の edictora が使用中など） |
-| 2 | 引数・設定の誤り、`api` の環境変数の不足・不正（Chrome は開きません） |
+| 2 | 引数・設定の誤り、`api` の `CWS_*`・`amo` の `AMO_JWT_*` の環境変数の不足・不正（Chrome は開きません） |
 | 3 | 差分あり（`diff`、または `--yes` なしの `push`） |
-| 4 | 書き込みを中止（審査待ち・状態を判定できない） |
+| 4 | 書き込みを中止（審査待ち・状態を判定できない。`amo` では公開済みで有効な拡張機能ではないとき。`amo diff` で確認） |
 | 5 | ログインが必要（自動のログイン待ちが完了しなかったか、作業の途中でログインが切れた。もう一度実行すると、必要ならログイン用の窓が開きます） |
-| 6 | 結果不明・一部だけ反映された可能性（`api` の書き込みだけ。再実行の前に `api status` で確かめる） |
+| 6 | 結果不明・一部だけ反映された可能性（`api` と `amo` の書き込みだけ。再実行の前に `api status` / `amo diff` で確かめる） |
 | 130 | 中断（Ctrl+C） |
 
 進捗は標準エラー、結果は標準出力に出ます。
@@ -306,8 +307,10 @@ MCP のゲートウェイ（Toolport など）を使っている場合は、ゲ�
 | `edictora_pull` | 現在値を表示（読み取りのみ） |
 | `edictora_push` | 差分のある欄を書き換えて下書き保存。`confirm: true` が無ければ差分を表示して止まる |
 | `edictora_submit` | 1 件を審査に送信。`item` と `confirm: true` が必須 |
+| `edictora_amo_*`（3 個） | Firefox アドオン（AMO）の掲載情報: `edictora_amo_pull`・`edictora_amo_diff`（読み取りのみ）・`edictora_amo_push`（`item` と `confirm: true` が必須）。認証の `AMO_JWT_ISSUER` / `AMO_JWT_SECRET` は MCP サーバーの env に設定します |
 | `edictora_api_*`（10 個） | Chrome Web Store API: `status` `upload` `publish` `upload_and_publish` `cancel_submission` `deploy_percentage` `rollback` `reviews` `rating_summary` `metrics`。書き込みの 6 つは `confirm: true` が必須（`rollback` は `validateOnly: true` なら不要） |
 
+- ツールは全部で 18 個です（掲載情報 5・`edictora_amo_*` 3・`edictora_api_*` 10）。
 - API のツールは、環境変数 `CWS_*` を MCP サーバーの env から読みます。Setup による Claude Code・Codex への直接登録には env が付かないので、その登録では API のツールは終了コード 2 で終わります。Toolport などの登録の env に `CWS_*` を足してください。
 
 - 中身は CLI と同じ処理で、安全策・終了コードも同じです（結果の先頭に終了コードとその意味が出ます。差分あり（3）は失敗扱いにしません）。
@@ -315,6 +318,34 @@ MCP のゲートウェイ（Toolport など）を使っている場合は、ゲ�
 - ログインが切れていたら、Edictora が利用者の画面にログイン用の Chrome を開き、ログインが終わるまで（最大 10 分）待ってからツールの処理を続けます。完了しなかったときは、ツールが「端末で `edictora login` を実行してください」と返します。
 - 呼び出しは 1 件ずつ順に実行します。`notifications/cancelled` で実行中の呼び出しを中断できます。
 - 全アイテムの `diff` は数分かかることがあります。クライアントの待ち時間は長めにしてください。
+
+## Firefox アドオン（AMO）
+
+`edictora amo pull|diff|push [--item <addon>]... [--locale <コード>]... [--config <ファイル>]` は、addons.mozilla.org（AMO API v5）の Firefox アドオンの掲載情報を扱います。Chrome・専用プロファイル・ログインは使いません。設定は同じ `config.json` の `amoAddons[]` です（`items[]` とは独立。書いていない欄には触れず、空文字列は誤りです）。
+
+```jsonc
+{
+  "amoAddons": [{
+    "addon": "my-addon",              // slug・GUID・数値 id
+    "baseDir": "D:\\Dev\\MyExtension",
+    "locales": { "ja": {
+      "name": "My Addon", "summary": "ひとつのことをうまくこなします。",
+      "description": { "file": "store/ja.md", "sectionStart": "^# 説明", "sectionEnd": "^# " },
+      "homepage": "https://example.com/", "supportUrl": "https://example.com/support",
+      "supportEmail": "support@example.com", "privacyPolicy": { "file": "PRIVACY.md" }
+    }},
+    "categories": ["bookmarks"], "tags": ["notes"],
+    "screenshots": [{ "file": "shots/1.png", "caption": { "ja": "メイン画面" } }],
+    "icon": "icons/icon-128.png"
+  }]
+}
+```
+
+- 認証は環境変数 `AMO_JWT_ISSUER` と `AMO_JWT_SECRET`（AMO の API キー）です。接続先は変えられません。不足・不正は通信の前に終了コード 2 で止まります。JWT は要求ごとに作り、画像の取得には付けません。
+- `pull` と `diff` は表示だけです。`diff` は差分があれば終了コード 3、比較できない欄（別の寸法で配信されたアイコンなど）があれば 1 です。
+- `push` は `--item` をちょうど 1 件と `--yes` が必須で、必ず先に読んで比較し、公開済みで無効化されていない拡張機能にだけ書きます（それ以外は終了コード 4）。順序は各欄 → プライバシーポリシー → スクリーンショット（作成 → 並べ替え → 不要なものの削除）→ アイコンで、書いた後に読み直して確かめます。**AMO への書き込みは、審査を通さず即座に公開されることがあります。**
+- 終了コード 6（結果不明・一部だけ反映）のときは、再実行の前に `edictora amo diff` で確かめてください。書き込みは自動では再試行しません。
+- 実際の AMO API では未確認です（プレビューの削除・画像の取得先・アイコンの縮小など）。
 
 ## 安全策
 

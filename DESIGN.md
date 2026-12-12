@@ -1,6 +1,6 @@
 # Edictora 設計
 
-Chrome Web Store の掲載情報（説明・URL・掲載画像・「プライバシー」タブ）を、各拡張機能リポジトリの正本から一括で読み出し・比較・更新する Windows 向け CLI。詳細は [docs/design/](docs/design/) にトピックごとに置く。使い方は [README.md](README.md)、規約は [AGENTS.md](AGENTS.md)、リリースは [docs/release.md](docs/release.md)。
+Chrome Web Store と Firefox アドオン（AMO）の掲載情報（説明・URL・掲載画像・Chrome は「プライバシー」タブ）を、各拡張機能リポジトリの正本から一括で読み出し・比較・更新する Windows 向け CLI。詳細は [docs/design/](docs/design/) にトピックごとに置く。使い方は [README.md](README.md)、規約は [AGENTS.md](AGENTS.md)、リリースは [docs/release.md](docs/release.md)。
 
 ## 背景と目的
 
@@ -70,11 +70,15 @@ MSIX 内の保存先の仮想化を検出して警告する。→ [リダイレ�
 
 ### MCP サーバー（`edictora mcp`）
 
-CLI の薄い皮として提供する（15 ツール）。→ [MCP サーバー](docs/design/mcp-server.md)・[自動登録と Toolport 判定](docs/design/mcp-registration.md)
+CLI の薄い皮として提供する（18 ツール）。→ [MCP サーバー](docs/design/mcp-server.md)・[自動登録と Toolport 判定](docs/design/mcp-registration.md)
 
 ### Chrome Web Store API（`edictora api`）
 
 Chrome を使わず、CWS API v2 でアップロード・公開・状況・統計などを行う。書き込みは `--yes` 必須で、結果不明は終了コード 6。→ [Chrome Web Store API](docs/design/cws-api.md)
+
+### Firefox アドオン（`edictora amo`、AMO API v5）
+
+Chrome を使わず、AMO API v5 で Firefox アドオンの掲載情報（名前・概要・説明・URL・カテゴリ・タグ・プライバシーポリシー・スクリーンショット・アイコン）を読み出し・比較・更新する。`push` は `--item` 1 件と `--yes` が必須で、許可リスト以外は終了コード 4、結果不明は 6。→ [Firefox アドオン API](docs/design/amo-api.md)
 
 ## 実画面での確認状況
 

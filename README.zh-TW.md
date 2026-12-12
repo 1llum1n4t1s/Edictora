@@ -6,7 +6,7 @@
 
 [English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | 繁體中文 | [한국어](README.ko.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Português (Brasil)](README.pt-BR.md)
 
-**一款 Windows 工具，可依據各擴充功能儲存庫中的來源檔案，批次讀取、比較並更新您的 Chrome Web Store 商店資訊（說明與 URL）。**
+**一款 Windows 工具，可依據各擴充功能儲存庫中的來源檔案，批次讀取、比較並更新您的 Chrome Web Store 與 Firefox 附加元件（AMO）商店資訊（說明與 URL 等）。**（Firefox 附加元件使用 `edictora amo`，不使用 Chrome，直接呼叫 AMO API v5。）
 
 公開的 Chrome Web Store（CWS）API（v2）無法讀取或寫入商店資訊，而 Chrome 也不允許擴充功能操作 CWS 頁面。
 因此 Edictora 改為透過 Chrome DevTools Protocol（CDP）驅動使用專用設定檔的 Chrome 執行個體，並以與真人相同的輸入方式編輯開發人員資訊主頁。
@@ -25,6 +25,7 @@
 - **圖片**：如果設定中的項目寫了 `images`，`pull`、`diff`、`push` 也會處理商店圖片（商店圖示、截圖、小型宣傳圖塊、宣傳橫幅）。可用 `--only text|images|privacy` 與 `--image-scope all|global|localized` 縮小範圍。
 - **「隱私」分頁**：如果設定中的項目寫了 `privacy`，`pull`、`diff`、`push` 也會處理後台的「隱私」分頁（Privacy practices：單一用途說明、各權限的理由、資料使用揭露）。可用 `--only privacy` 縮小範圍。只儲存為草稿，不會送出審核。
 - **submit**：將一個項目提交審查。不會變更「審查通過後自動發布」的設定。
+- **amo**：不開啟 Chrome，透過 AMO API v5 對 Firefox 附加元件的商店資訊執行 `amo pull` / `amo diff` / `amo push`（寫入需要恰好一個 `--item` 與 `--yes`）。
 - **api**：不開啟 Chrome，直接呼叫 Chrome Web Store API（上傳、發布、狀態、統計等；寫入操作需要 `--yes`）。
 - **login**：以專用設定檔開啟 Chrome，讓您自行登入 Google。
 - **update**：若有新版本，則下載並安裝。以 Setup 安裝 Edictora 時，還會在您登入 Windows 時自動執行；Portable 版可以用 `current\edictora.exe update` 手動更新。
@@ -203,11 +204,11 @@ edictora submit --item <id> --yes               # Submit one item for review
 |---|---|
 | 0 | 成功（無差異） |
 | 1 | 執行階段錯誤（資訊主頁操作失敗、驗證不一致、同一 Chrome 設定檔正由另一個 edictora 使用等） |
-| 2 | 引數或組態無效，或 `api` 的環境變數缺少或無效（不會開啟 Chrome） |
+| 2 | 引數或組態無效，或 `api` 的 `CWS_*`、`amo` 的 `AMO_JWT_*` 環境變數缺少或無效（不會開啟 Chrome） |
 | 3 | 發現差異（`diff`，或未加 `--yes` 的 `push`） |
-| 4 | 寫入已中止（審查中，或無法判斷狀態） |
+| 4 | 寫入已中止（審查中，或無法判斷狀態；`amo` 中表示不是已公開且已啟用的擴充功能，請以 `amo diff` 確認） |
 | 5 | 需要登入（自動等待登入未完成，或作業途中登入已過期；再次執行時，如有需要會開啟登入視窗） |
-| 6 | 結果未知或可能只部分生效（僅限 `api` 的寫入；重試前先用 `api status` 確認） |
+| 6 | 結果未知或可能只部分生效（僅限 `api` 與 `amo` 的寫入；重試前先用 `api status` / `amo diff` 確認） |
 | 130 | 已中斷（Ctrl+C） |
 
 進度會輸出到標準錯誤，結果會輸出到標準輸出。
@@ -312,8 +313,10 @@ args = ["mcp"]
 | `edictora_pull` | 顯示目前的值（唯讀） |
 | `edictora_push` | 重寫有差異的欄位並儲存為草稿。未指定 `confirm: true` 時，只顯示差異並停止（試執行）。 |
 | `edictora_submit` | 將一個項目提交審查。必須提供 `item` 與 `confirm: true`。 |
+| `edictora_amo_*`（3 個） | Firefox 附加元件（AMO）的商店資訊：`edictora_amo_pull`、`edictora_amo_diff`（唯讀）、`edictora_amo_push`（必須提供 `item` 與 `confirm: true`）。驗證用的 `AMO_JWT_ISSUER` / `AMO_JWT_SECRET` 需設定在 MCP 伺服器的 env 中 |
 | `edictora_api_*`（10 個） | Chrome Web Store API：`status` `upload` `publish` `upload_and_publish` `cancel_submission` `deploy_percentage` `rollback` `reviews` `rating_summary` `metrics`。6 個寫入工具必須提供 `confirm: true`（`rollback` 在 `validateOnly: true` 時不需要）。 |
 
+- 工具共 18 個（商店資訊 5 個、`edictora_amo_*` 3 個、`edictora_api_*` 10 個）。
 - API 工具會從 MCP 伺服器的 env 讀取環境變數 `CWS_*`。Setup 直接註冊到 Claude Code 與 Codex 時不會設定 env，因此以那種方式註冊後，API 工具會以結束代碼 2 結束。請把 `CWS_*` 加到 Toolport 等註冊項目的 env 中。
 
 - 這些工具執行的程式碼與 CLI 相同，具有相同的防護機制與結束代碼。每個結果都以結束代碼及其意義開頭。發現差異（3）不會被視為錯誤。
@@ -321,6 +324,34 @@ args = ["mcp"]
 - 若您的登入已過期，Edictora 會在您的螢幕上開啟登入用的 Chrome，等待您完成登入（最長 10 分鐘），然後繼續執行工具呼叫。若登入未完成，工具會請您在終端機中執行 `edictora login`。
 - 呼叫會依序逐一執行。您可以用 `notifications/cancelled` 取消執行中的呼叫。
 - 對所有項目執行 `diff` 可能需要數分鐘，因此請為您的用戶端設定寬裕的逾時時間。
+
+## Firefox 附加元件（AMO）
+
+`edictora amo pull|diff|push [--item <addon>]... [--locale <代碼>]... [--config <檔案>]` 透過 AMO API v5 管理 addons.mozilla.org 上 Firefox 附加元件的商店資訊。不使用 Chrome、專用設定檔與登入。設定寫在同一個 `config.json` 的 `amoAddons[]`（獨立於 `items[]`；未寫的欄位不會被觸碰，空字串視為錯誤）。
+
+```jsonc
+{
+  "amoAddons": [{
+    "addon": "my-addon",              // slug、GUID 或數字 id
+    "baseDir": "D:\\Dev\\MyExtension",
+    "locales": { "en-US": {
+      "name": "My Addon", "summary": "Does one thing well.",
+      "description": { "file": "store/en.md", "sectionStart": "^# Description", "sectionEnd": "^# " },
+      "homepage": "https://example.com/", "supportUrl": "https://example.com/support",
+      "supportEmail": "support@example.com", "privacyPolicy": { "file": "PRIVACY.md" }
+    }},
+    "categories": ["bookmarks"], "tags": ["notes"],
+    "screenshots": [{ "file": "shots/1.png", "caption": { "en-US": "Main view" } }],
+    "icon": "icons/icon-128.png"
+  }]
+}
+```
+
+- 驗證使用環境變數 `AMO_JWT_ISSUER` 與 `AMO_JWT_SECRET`（AMO 的 API 金鑰）。端點無法變更。缺少或無效時，會在送出任何要求之前以結束代碼 2 停止。JWT 每個要求產生一次，取得圖片時不會附帶。
+- `pull` 與 `diff` 只顯示。`diff` 有差異時結束代碼為 3，有無法比較的欄位（例如以其他尺寸提供的圖示）時為 1。
+- `push` 必須恰好指定 1 個 `--item` 並加上 `--yes`，一律先讀取並比較，且只寫入已公開且未被停用的擴充功能（否則結束代碼 4）。順序：各欄位 → 隱私權政策 → 螢幕截圖（建立 → 排序 → 刪除多餘的）→ 圖示，寫入後重新讀取確認。**寫入 AMO 可能不經審核而立即公開。**
+- 結束代碼 6（結果不明或僅部分生效）時，請先以 `edictora amo diff` 確認再重試。寫入不會自動重試。
+- 尚未在真實的 AMO API 上驗證（例如刪除預覽圖、圖片主機、圖示縮放）。
 
 ## 防護機制
 

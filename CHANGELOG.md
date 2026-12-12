@@ -4,6 +4,16 @@ Edictoraの利用者に影響する変更を記録します。1.0.5 以前は、
 
 ## Unreleased
 
+### 追加
+
+- Firefox アドオン（addons.mozilla.org = AMO）の掲載情報を扱う `edictora amo pull|diff|push [--item <addon>]... [--locale <code>]... [--config <file>]` を追加しました。設定は `config.json` の `amoAddons[]`（`items[]` とは独立）で、Chrome・専用プロファイル・ログインは使わず AMO API v5 を直接呼びます。名前・概要・説明・ホームページ・サポート URL・サポートメール・カテゴリ・タグ・プライバシーポリシー・スクリーンショット・アイコンを比較・更新します。`pull` は CWS と同じく現在値の表示だけです。認証は環境変数 `AMO_JWT_ISSUER` / `AMO_JWT_SECRET` で、接続先を変える手段はありません
+- `amo push` は `--item` をちょうど 1 件と `--yes` が必須で、必ず先に読んで比較します。種類が拡張機能・状態が公開済み・無効化されていないときだけ書き（それ以外は終了コード 4）、読み直して一致を確かめます。結果不明・一部だけ反映された可能性は終了コード 6（`amo diff` で確かめてから再実行してください）。AMO への書き込みは審査を通さず即座に公開されうるので、初めての実行は 1 件ずつ `amo diff` で確かめてください。実際の AMO API ではまだ確かめていません（偽サーバーのテストのみ。プレビューの削除・画像の取得先・アイコンの縮小など）
+- MCP のツールを 15 から 18 に増やしました（`edictora_amo_pull` / `edictora_amo_diff` / `edictora_amo_push`。`push` は `item` と `confirm: true` が必須）。認証の環境変数は MCP サーバーの env に設定します
+
+### 変更
+
+- 製品の説明を「Chrome Web Store と Firefox アドオン（AMO）の掲載情報」に広げました（名前と配信の識別子は変わりません）
+
 ## 1.0.23 - 2026-12-12
 
 ### 追加
