@@ -25,6 +25,7 @@
 - **이미지**: 설정의 항목에 `images`가 있으면 `pull`, `diff`, `push`가 스토어 이미지(스토어 아이콘, 스크린샷, 작은 프로모션 타일, 마키)도 다룹니다. `--only text|images|privacy`와 `--image-scope all|global|localized`로 범위를 좁힐 수 있습니다.
 - **'개인정보 보호' 탭**: 설정의 항목에 `privacy`가 있으면 `pull`, `diff`, `push`가 대시보드의 '개인정보 보호' 탭(Privacy practices: 단일 목적 설명, 권한별 사유, 데이터 사용 공개)도 다룹니다. `--only privacy`로 범위를 좁힐 수 있습니다. 임시 저장까지만 하며 심사에는 제출하지 않습니다.
 - **submit**: 항목 하나를 심사에 제출합니다. "심사 후 자동으로 게시" 설정은 변경하지 않습니다.
+- **api**: Chrome을 열지 않고 Chrome Web Store API를 직접 호출합니다(업로드, 게시, 상태, 통계 등. 쓰기 작업에는 `--yes`가 필요).
 - **login**: 전용 프로필로 Chrome을 열어 Google에 직접 로그인할 수 있게 합니다.
 - **update**: 새 버전이 있으면 다운로드하여 설치합니다. Setup으로 Edictora를 설치한 경우에는 Windows에 로그인할 때도 자동으로 실행됩니다. Portable 버전은 `current\edictora.exe update`로 직접 업데이트할 수 있습니다.
 
@@ -202,10 +203,11 @@ edictora submit --item <id> --yes               # Submit one item for review
 |---|---|
 | 0 | 성공(차이 없음) |
 | 1 | 실행 오류(대시보드 조작 실패, 검증 불일치, 같은 Chrome 프로필을 다른 edictora가 사용 중 등) |
-| 2 | 잘못된 인수 또는 설정(Chrome을 열지 않음) |
+| 2 | 잘못된 인수 또는 설정, 또는 `api`의 환경 변수 누락·오류(Chrome을 열지 않음) |
 | 3 | 차이 있음(`diff`, 또는 `--yes` 없는 `push`) |
 | 4 | 쓰기 중단(심사 대기 중이거나 상태를 확인할 수 없음) |
 | 5 | 로그인 필요(자동 로그인 대기가 끝나지 않았거나 작업 도중 로그인이 만료됨. 다시 실행하면 필요할 때 로그인 창이 열립니다) |
+| 6 | 결과를 알 수 없거나 일부만 반영되었을 수 있음(`api` 쓰기에만 해당. 다시 실행하기 전에 `api status`로 확인) |
 | 130 | 중단됨(Ctrl+C) |
 
 진행 상황은 표준 오류로, 결과는 표준 출력으로 나옵니다.
@@ -218,6 +220,31 @@ edictora submit --item <id> --yes               # Submit one item for review
 > 실패 원인을 조사하려면 오류 메시지와 실패 시 저장되는 페이지의 텍스트 스냅샷을 사용하십시오.
 > - 오류 메시지에는 가리고 있는 요소, 요소의 영역, 뷰포트 크기가 포함됩니다.
 > - 페이지 스냅샷(보이는 요소마다 역할·이름·값·상태·위치를 한 줄씩 나열한 텍스트 파일)은 `%LOCALAPPDATA%\Edictora.Data\diagnostics`에 저장되며, 오류 메시지에 경로가 표시됩니다. `pull`이나 `diff`가 대시보드를 읽지 못했을 때도 스냅샷이 저장됩니다. Edictora는 스크린샷을 찍지 않습니다.
+
+#### Chrome Web Store API(`api`)
+
+업로드, 게시, 상태, 통계는 `api`로 합니다. Chrome을 열지 않고 `config.json`도 쓰지 않으며, Chrome Web Store API(v2)를 직접 호출합니다.
+
+```powershell
+edictora api status --item <id>                                       # 상태 확인(읽기 전용)
+edictora api upload-and-publish --item <id> --zip ext.zip --yes       # ZIP을 업로드하고 심사에 제출
+edictora api rollback --item <id> --new-version 1.2.4 --reason "..." --validate-only   # 검증만(--yes 불필요)
+```
+
+| action | 설명 |
+|---|---|
+| `status` / `reviews` / `rating-summary` / `metrics` | 상태, 리뷰, 평점 요약, 통계 조회(읽기 전용) |
+| `upload` | ZIP을 초안으로 업로드(`--zip`. `--yes` 필요) |
+| `publish` | 초안을 심사에 제출(`--staged` `--deploy-percentage` `--skip-review` `--block-on-warnings`. `--yes` 필요) |
+| `upload-and-publish` | 업로드하고, 완료를 확인했을 때만 심사에 제출(`--yes` 필요) |
+| `cancel-submission` | 심사 대기 중인 제출을 취소(`--yes` 필요) |
+| `deploy-percentage` | 단계적 게시 비율을 높임(`--percent`. `--yes` 필요) |
+| `rollback` | 이전 버전을 새 버전으로, 심사 없이 모든 사용자에게 다시 게시(`--new-version` `--reason`. `--yes` 필요, `--validate-only`이면 불필요. 먼저 검증하세요) |
+
+- 인증은 환경 변수 `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`, `CWS_REFRESH_TOKEN`(OAuth refresh token. service account는 지원하지 않음)과 `CWS_PUBLISHER_ID`로 합니다. 누락되었거나 올바르지 않으면 요청을 보내기 전에 종료 코드 2로 멈추고, 변수 이름만 표시합니다. 접속 대상을 바꾸는 방법은 없습니다. `CWS_PUBLISHER_ID`에는 실제 publisherId를 지정합니다(`me` 불가, 8자 이상).
+- CWS의 JSON은 표준 출력에, 요약과 조언은 표준 오류에 나옵니다. 비밀 값은 출력에도 로그에도 남기지 않습니다.
+- 종료 코드 6은 쓰기 요청을 보낸 뒤 결과를 알 수 없거나 일부만 반영되었을 수 있다는 뜻입니다(업로드가 처리 중이거나 완료를 확인할 수 없을 때, 업로드 후 게시가 실패했을 때 포함). 다시 업로드하거나 다시 실행하기 전에 `edictora api status --item <id>`로 확인하세요.
+- 실제 Chrome Web Store API에서는 아직 동작을 확인하지 않았습니다.
 
 ### 4. AI 에이전트에서 사용하기(MCP)
 
@@ -285,6 +312,9 @@ MCP 게이트웨이(Toolport 등)를 사용한다면, 게이트웨이에도 같�
 | `edictora_pull` | 현재 값을 표시합니다(읽기 전용) |
 | `edictora_push` | 차이가 있는 필드를 다시 쓰고 초안으로 저장합니다. `confirm: true`가 없으면 차이만 표시하고 중지합니다(드라이 런). |
 | `edictora_submit` | 항목 하나를 심사에 제출합니다. `item`과 `confirm: true`가 필요합니다. |
+| `edictora_api_*`(10개) | Chrome Web Store API: `status` `upload` `publish` `upload_and_publish` `cancel_submission` `deploy_percentage` `rollback` `reviews` `rating_summary` `metrics`. 쓰기 도구 6개에는 `confirm: true`가 필요합니다(`rollback`은 `validateOnly: true`이면 불필요). |
+
+- API 도구는 MCP 서버의 env에서 환경 변수 `CWS_*`를 읽습니다. Setup이 Claude Code와 Codex에 직접 등록할 때는 env가 설정되지 않으므로, 그렇게 등록하면 API 도구는 종료 코드 2로 끝납니다. Toolport 등의 등록 항목 env에 `CWS_*`를 추가하세요.
 
 - 이 도구들은 CLI와 같은 코드, 같은 안전장치, 같은 종료 코드를 사용합니다. 각 결과는 종료 코드와 그 의미로 시작합니다. 차이 있음(3)은 오류로 취급하지 않습니다.
 - 클라이언트는 브라우저 표시(`--show-browser`), `login` 실행, 프로필 또는 chrome.exe 지정을 선택할 수 없습니다. Chrome은 아래의 로그인용 창을 제외하면 항상 창 없이 실행됩니다.
@@ -307,6 +337,9 @@ MCP 게이트웨이(Toolport 등)를 사용한다면, 게이트웨이에도 같�
 - 실패 시 저장되는 페이지의 텍스트 스냅샷은 `%LOCALAPPDATA%\Edictora.Data\diagnostics`에 저장되며, 저장소에는 저장되지 않습니다. 대시보드 페이지의 필드 값이 포함될 수 있습니다(publisherId와 Google 계정의 이름·이메일 주소는 가려집니다).
 - 이미지 갱신은 차이가 있는 슬롯만 교체합니다. 순서에는 손대지 않으며, 심사 제출도 호출할 수 없습니다(이미지 처리에는 그 경로가 없습니다).
 - '개인정보 보호' 탭 업데이트는 차이가 있는 입력란만 바꾸고, 심사에 제출하지 않으며(코드에 호출할 방법이 없음), 대시보드의 권한이 설정과 맞지 않으면 아무것도 쓰기 전에 멈춥니다.
+
+- `api`의 쓰기 작업(업로드, 게시, 취소, 게시 비율, rollback)은 `--yes`(MCP는 `confirm: true`)를 명시했을 때만 실행합니다(`rollback --validate-only`는 검증만 하므로 불필요). 위의 "심사를 취소하는 일은 절대 없습니다"는 `push`의 스토어 정보 쓰기에 대한 말이며, 심사 대기 중인 제출을 취소하는 것은 `api cancel-submission --yes`를 명시했을 때뿐입니다.
+- `api`로 쓰기 요청을 보낸 뒤 결과를 알 수 없으면 종료 코드 6으로 멈추고 자동으로 다시 시도하지 않습니다. `api status`로 확인하기 전에는 다시 업로드하지 마세요.
 
 ## 파일 저장 위치
 

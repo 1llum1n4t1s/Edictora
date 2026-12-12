@@ -25,6 +25,7 @@ Es läuft als einzelnes Befehlszeilenwerkzeug (`edictora.exe`), ist in Rust gesc
 - **Bilder**: Hat ein Eintrag in der Konfiguration `images`, behandeln `pull`, `diff` und `push` auch seine Store-Bilder (Shop-Symbol, Screenshots, kleine Werbekachel und Marquee). Mit `--only text|images|privacy` und `--image-scope all|global|localized` lässt sich das eingrenzen.
 - **Registerkarte „Datenschutz“**: Hat ein Eintrag in der Konfiguration `privacy`, behandeln `pull`, `diff` und `push` auch die Registerkarte „Datenschutz“ des Dashboards (Privacy practices: Beschreibung des einzigen Zwecks, Begründung jeder Berechtigung und Angaben zur Datennutzung). Mit `--only privacy` lässt sich das eingrenzen. Es wird nur als Entwurf gespeichert und nie zur Prüfung eingereicht.
 - **submit**: reicht ein Element zur Prüfung ein. Die Einstellung „Nach der Prüfung automatisch veröffentlichen“ wird dabei nicht geändert.
+- **api**: ruft die Chrome Web Store API direkt auf, ohne Chrome zu öffnen (Hochladen, Veröffentlichen, Status, Statistiken usw.; Schreibvorgänge erfordern `--yes`).
 - **login**: öffnet Chrome mit dem eigenen Profil, damit Sie sich selbst bei Google anmelden können.
 - **update**: lädt eine neuere Version herunter und installiert sie, falls es eine gibt. Bei einer Installation mit Setup läuft das außerdem automatisch bei Ihrer Windows-Anmeldung; die Portable-Version aktualisieren Sie manuell mit `current\edictora.exe update`.
 
@@ -202,10 +203,11 @@ edictora submit --item <id> --yes               # Submit one item for review
 |---|---|
 | 0 | Erfolg (keine Unterschiede) |
 | 1 | Laufzeitfehler (eine Dashboard-Operation ist fehlgeschlagen, Abweichung bei der Prüfung, dasselbe Chrome-Profil wird von einem anderen edictora verwendet usw.) |
-| 2 | Ungültige Argumente oder Konfiguration (Chrome wird nicht geöffnet) |
+| 2 | Ungültige Argumente oder Konfiguration oder fehlende bzw. ungültige Umgebungsvariablen für `api` (Chrome wird nicht geöffnet) |
 | 3 | Unterschiede gefunden (`diff` oder `push` ohne `--yes`) |
 | 4 | Schreibvorgang abgebrochen (Prüfung ausstehend oder der Status konnte nicht ermittelt werden) |
 | 5 | Anmeldung erforderlich (das automatische Warten auf die Anmeldung wurde nicht abgeschlossen, oder die Anmeldung ist mitten in der Arbeit abgelaufen; bei erneutem Ausführen wird bei Bedarf ein Anmeldefenster geöffnet) |
+| 6 | Ergebnis unbekannt oder nur teilweise übernommen (nur Schreibvorgänge von `api`; vor einem neuen Versuch mit `api status` prüfen) |
 | 130 | Unterbrochen (Strg+C) |
 
 Fortschrittsmeldungen gehen an die Standardfehlerausgabe, Ergebnisse an die Standardausgabe.
@@ -218,6 +220,31 @@ Um zu beobachten, was passiert, fügen Sie `--show-browser` hinzu. `login` zeigt
 > Um die Ursache eines Fehlers zu finden, nutzen Sie die Fehlermeldung und den bei einem Fehler gespeicherten Text-Snapshot der Seite.
 > - Die Fehlermeldung enthält das verdeckende Element, die Abmessungen des Elements und die Größe des Viewports.
 > - Seiten-Snapshots (Textdateien, die zeilenweise Rolle, Name, Wert, Zustand und Position jedes sichtbaren Elements auflisten) werden unter `%LOCALAPPDATA%\Edictora.Data\diagnostics` gespeichert, und die Fehlermeldung nennt den Pfad. Ein Snapshot wird auch gespeichert, wenn `pull` oder `diff` das Dashboard nicht lesen kann. Edictora erstellt keine Screenshots.
+
+#### Chrome Web Store API (`api`)
+
+Hochladen, Veröffentlichen, Status und Statistiken laufen über `api`: Es ruft die Chrome Web Store API (v2) direkt auf, ohne Chrome zu öffnen oder `config.json` zu verwenden.
+
+```powershell
+edictora api status --item <id>                                       # Status ansehen (nur lesen)
+edictora api upload-and-publish --item <id> --zip ext.zip --yes       # ZIP hochladen und zur Prüfung einreichen
+edictora api rollback --item <id> --new-version 1.2.4 --reason "..." --validate-only   # nur prüfen (ohne --yes)
+```
+
+| action | Beschreibung |
+|---|---|
+| `status` / `reviews` / `rating-summary` / `metrics` | Status, Rezensionen, Bewertungsübersicht und Statistiken abrufen (nur lesen) |
+| `upload` | Ein ZIP als Entwurf hochladen (`--zip`; `--yes` erforderlich) |
+| `publish` | Den Entwurf zur Prüfung einreichen (`--staged` `--deploy-percentage` `--skip-review` `--block-on-warnings`; `--yes` erforderlich) |
+| `upload-and-publish` | Hochladen und nur bei bestätigtem Abschluss zur Prüfung einreichen (`--yes` erforderlich) |
+| `cancel-submission` | Eine zur Prüfung ausstehende Einreichung abbrechen (`--yes` erforderlich) |
+| `deploy-percentage` | Den Prozentsatz der Einführung erhöhen (`--percent`; `--yes` erforderlich) |
+| `rollback` | Eine frühere Version als neue Version ohne Prüfung für alle Nutzer erneut veröffentlichen (`--new-version` `--reason`; `--yes` erforderlich, außer mit `--validate-only`. Zuerst prüfen) |
+
+- Zur Authentifizierung dienen die Umgebungsvariablen `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`, `CWS_REFRESH_TOKEN` (OAuth-Refresh-Token; Dienstkonten werden nicht unterstützt) und `CWS_PUBLISHER_ID`. Fehlt eine oder ist sie ungültig, endet der Befehl vor jeder Anfrage mit Exitcode 2 und nennt nur die Variablennamen. Die Verbindungsziele lassen sich nicht ändern. `CWS_PUBLISHER_ID` muss Ihre tatsächliche publisherId sein (nicht `me`; mindestens 8 Zeichen).
+- Das JSON von CWS geht an die Standardausgabe, Zusammenfassungen und Hinweise an die Standardfehlerausgabe. Geheime Werte erscheinen weder in der Ausgabe noch in den Protokollen.
+- Exitcode 6 bedeutet, dass nach dem Senden eines Schreibvorgangs das Ergebnis unbekannt ist oder möglicherweise nur teilweise übernommen wurde (auch wenn der Upload noch verarbeitet wird oder sich nicht bestätigen lässt und wenn das Veröffentlichen nach dem Upload fehlschlägt). Prüfen Sie vor erneutem Hochladen oder Wiederholen mit `edictora api status --item <id>`.
+- Mit der echten Chrome Web Store API ist dies noch nicht verifiziert.
 
 ### 4. Verwendung mit KI-Agenten (MCP)
 
@@ -285,6 +312,9 @@ Wenn Sie ein MCP-Gateway verwenden (etwa Toolport), registrieren Sie denselben B
 | `edictora_pull` | Zeigt die aktuellen Werte (nur lesend) |
 | `edictora_push` | Schreibt abweichende Felder um und speichert sie als Entwurf. Ohne `confirm: true` zeigt es die Unterschiede und hält an (ein Probelauf). |
 | `edictora_submit` | Reicht ein Element zur Prüfung ein. `item` und `confirm: true` sind erforderlich. |
+| `edictora_api_*` (10) | Chrome Web Store API: `status` `upload` `publish` `upload_and_publish` `cancel_submission` `deploy_percentage` `rollback` `reviews` `rating_summary` `metrics`. Die 6 schreibenden Tools erfordern `confirm: true` (`rollback` nicht mit `validateOnly: true`). |
+
+- Die API-Tools lesen die Variablen `CWS_*` aus der env des MCP-Servers. Die direkte Registrierung durch Setup bei Claude Code und Codex setzt diese env nicht, sodass die API-Tools mit dieser Registrierung mit Exitcode 2 enden. Ergänzen Sie `CWS_*` in der env des Registrierungseintrags (zum Beispiel in Toolport).
 
 - Die Tools führen denselben Code wie die CLI aus, mit denselben Schutzmechanismen und Exitcodes. Jedes Ergebnis beginnt mit dem Exitcode und seiner Bedeutung. „Unterschiede gefunden“ (3) gilt nicht als Fehler.
 - Clients können nicht festlegen, den Browser anzuzeigen (`--show-browser`), `login` auszuführen oder das Profil bzw. chrome.exe zu setzen. Chrome läuft immer ohne Fenster, außer dem unten beschriebenen Anmeldefenster.
@@ -307,6 +337,9 @@ Wenn Sie ein MCP-Gateway verwenden (etwa Toolport), registrieren Sie denselben B
 - Bei einem Fehler gespeicherte Text-Snapshots der Seite werden unter `%LOCALAPPDATA%\Edictora.Data\diagnostics` gespeichert, nie in Ihrem Repository. Sie können Feldwerte der Dashboard-Seite enthalten (die publisherId sowie Name und E-Mail-Adresse Ihres Google-Kontos werden maskiert).
 - Bild-Updates ersetzen nur die Plätze, die abweichen. Sie ordnen keine Bilder um, und sie können nie zur Prüfung einreichen (der Bildcode hat keinen Weg, das aufzurufen).
 - Aktualisierungen der Registerkarte „Datenschutz“ ändern nur die abweichenden Felder, reichen nie zur Prüfung ein (der Code hat keine Möglichkeit, das aufzurufen) und halten an, ohne etwas zu schreiben, wenn die Berechtigungen im Dashboard nicht zur Konfiguration passen.
+
+- Schreibvorgänge von `api` (Hochladen, Veröffentlichen, Abbrechen, Einführungsprozentsatz, Rollback) laufen nur mit `--yes` (bei MCP `confirm: true`); `rollback --validate-only` prüft nur und braucht es nicht. „Eine Prüfung wird nie abgebrochen“ weiter oben gilt für das Schreiben des Eintrags mit `push`; eine ausstehende Einreichung wird nur durch ein ausdrückliches `api cancel-submission --yes` abgebrochen.
+- Ist das Ergebnis eines Schreibvorgangs von `api` unbekannt, endet der Befehl mit Exitcode 6 und wiederholt ihn nicht automatisch. Laden Sie nichts erneut hoch, bevor Sie mit `api status` geprüft haben.
 
 ## Speicherorte der Dateien
 

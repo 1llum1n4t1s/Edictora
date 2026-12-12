@@ -25,6 +25,7 @@ Edictora は、専用プロファイルの Chrome を Chrome DevTools Protocol�
 - **画像**: 設定のアイテムに `images` があれば、`pull`・`diff`・`push` はストアの掲載画像（ショップ アイコン・スクリーンショット・小タイル・マーキー）も扱います。`--only text|images|privacy` と `--image-scope all|global|localized` で絞れます。
 - **「プライバシー」タブ**: 設定のアイテムに `privacy` があれば、`pull`・`diff`・`push` はダッシュボードの「プライバシー」タブ（Privacy practices: 単一用途の説明・権限ごとの正当性・データ使用の開示）も扱います。`--only privacy` で絞れます。下書き保存までで、審査には送信しません。
 - **submit** — 1 件ずつ審査に送信する（「審査の合格後に自動的に公開する」の設定は変更しません）
+- **api** — Chrome を開かずに Chrome Web Store API を直接呼ぶ（アップロード・公開・状況・統計など。書き込みは `--yes` が必要）
 - **login** — 専用プロファイルの Chrome を開き、Google へのログインを利用者に行ってもらう
 - **update** — 新しい版があればダウンロードして差し替える（ログオン時の自動更新は Setup でインストールしたときだけ。Portable 版も `current\edictora.exe update` で手動で更新できる）
 
@@ -204,10 +205,11 @@ edictora submit --item <id> --yes               # 1 件を審査に送信
 |---|---|
 | 0 | 成功（差分なし） |
 | 1 | 実行時エラー（画面操作の失敗・照合の不一致・同じ Chrome プロファイルを別の edictora が使用中など） |
-| 2 | 引数・設定の誤り（Chrome は開きません） |
+| 2 | 引数・設定の誤り、`api` の環境変数の不足・不正（Chrome は開きません） |
 | 3 | 差分あり（`diff`、または `--yes` なしの `push`） |
 | 4 | 書き込みを中止（審査待ち・状態を判定できない） |
 | 5 | ログインが必要（自動のログイン待ちが完了しなかったか、作業の途中でログインが切れた。もう一度実行すると、必要ならログイン用の窓が開きます） |
+| 6 | 結果不明・一部だけ反映された可能性（`api` の書き込みだけ。再実行の前に `api status` で確かめる） |
 | 130 | 中断（Ctrl+C） |
 
 進捗は標準エラー、結果は標準出力に出ます。
@@ -218,6 +220,31 @@ edictora submit --item <id> --yes               # 1 件を審査に送信
 > [!WARNING]
 > `--show-browser` は人が画面を見るためのものです。AI エージェントやスクリプトから実行するときは付けないでください。利用者の画面に Chrome のウィンドウが出て、作業の邪魔になります（AI には画面が見えないので、原因調査の役にも立ちません）。
 > 失敗の原因は、エラー文（覆っていた要素・要素の枠・画面の大きさを含みます）と、失敗時に保存するページのスナップショット（テキスト。`%LOCALAPPDATA%\Edictora.Data\diagnostics`、保存先はエラー文にも出ます）で調べてください。見えている要素の役割・名前・値・状態・位置を 1 行ずつ並べたものです。`pull` / `diff` の読み出しに失敗したときも保存します。Edictora はスクリーンショットを撮りません。
+
+#### Chrome Web Store API（`api`）
+
+アップロード・公開・状況・統計は、Chrome を開かず `config.json` も使わずに、Chrome Web Store API（v2）を直接呼ぶ `api` で行います。
+
+```powershell
+edictora api status --item <id>                                       # 状態の確認（読み取りのみ）
+edictora api upload-and-publish --item <id> --zip ext.zip --yes       # ZIP をアップロードして審査に送信
+edictora api rollback --item <id> --new-version 1.2.4 --reason "..." --validate-only   # 検証だけ（--yes 不要）
+```
+
+| action | 内容 |
+|---|---|
+| `status` / `reviews` / `rating-summary` / `metrics` | 状態・レビュー・評価の集計・統計の取得（読み取りのみ） |
+| `upload` | ZIP を下書きとしてアップロード（`--zip`。`--yes` が必要） |
+| `publish` | 下書きを審査に送信（`--staged` `--deploy-percentage` `--skip-review` `--block-on-warnings`。`--yes` が必要） |
+| `upload-and-publish` | アップロードし、完了を確認できたときだけ審査に送信（`--yes` が必要） |
+| `cancel-submission` | 審査待ちの申請を取り消す（`--yes` が必要） |
+| `deploy-percentage` | 段階的公開の割合を上げる（`--percent`。`--yes` が必要） |
+| `rollback` | 以前の版を新しい版として、審査なしで全ユーザーへ再公開（`--new-version` `--reason`。`--yes` が必要で、`--validate-only` なら不要。先に検証してください） |
+
+- 認証は環境変数 `CWS_CLIENT_ID`・`CWS_CLIENT_SECRET`・`CWS_REFRESH_TOKEN`（OAuth の refresh token。service account は非対応）と `CWS_PUBLISHER_ID` で行います。足りない・不正なときは、通信の前に終了コード 2 で止まり、変数の名前だけを表示します。接続先を変える手段はありません。`CWS_PUBLISHER_ID` には実際の publisherId を指定します（`me` は不可、8 文字以上）。
+- CWS の JSON は標準出力、要約と助言は標準エラーに出ます。秘密の値は、出力にもログにも出しません。
+- 終了コード 6 は、書き込みを送った後に結果が分からない・一部だけ反映されたかもしれないときです（アップロードが処理中・完了不明のとき、アップロード後の公開が失敗したときも含みます）。再アップロードや再実行の前に、`edictora api status --item <id>` で確かめてください。
+- 実際の Chrome Web Store API での動作は、まだ確認していません。
 
 ### 4. AI エージェントから使う（MCP）
 
@@ -279,6 +306,9 @@ MCP のゲートウェイ（Toolport など）を使っている場合は、ゲ�
 | `edictora_pull` | 現在値を表示（読み取りのみ） |
 | `edictora_push` | 差分のある欄を書き換えて下書き保存。`confirm: true` が無ければ差分を表示して止まる |
 | `edictora_submit` | 1 件を審査に送信。`item` と `confirm: true` が必須 |
+| `edictora_api_*`（10 個） | Chrome Web Store API: `status` `upload` `publish` `upload_and_publish` `cancel_submission` `deploy_percentage` `rollback` `reviews` `rating_summary` `metrics`。書き込みの 6 つは `confirm: true` が必須（`rollback` は `validateOnly: true` なら不要） |
+
+- API のツールは、環境変数 `CWS_*` を MCP サーバーの env から読みます。Setup による Claude Code・Codex への直接登録には env が付かないので、その登録では API のツールは終了コード 2 で終わります。Toolport などの登録の env に `CWS_*` を足してください。
 
 - 中身は CLI と同じ処理で、安全策・終了コードも同じです（結果の先頭に終了コードとその意味が出ます。差分あり（3）は失敗扱いにしません）。
 - 画面の表示（`--show-browser`）・`login`・プロファイルや chrome.exe の指定は、ツールから選べません。Chrome は、次に書くログイン用のウィンドウを除き、常にウィンドウなしで動きます。
@@ -301,6 +331,9 @@ MCP のゲートウェイ（Toolport など）を使っている場合は、ゲ�
 - 失敗時のページのスナップショット（テキスト）は `%LOCALAPPDATA%\Edictora.Data\diagnostics` に保存します（リポジトリには置きません）。ダッシュボードの欄の値が含まれることがあります（publisherId と、Google アカウントの氏名・メールアドレスは伏せます）。
 - 画像の更新は、差分のあるスロットだけを入れ替えます。並べ替えには触れず、審査への送信も呼べません（画像の処理にその経路がありません）。
 - 「プライバシー」タブの更新は、差分のある欄だけを書き換え、審査には送信できません（コードに呼び出す手段がありません）。ダッシュボードの権限が設定と合わないときは、何も書かずに止まります。
+
+- `api` の書き込み（アップロード・公開・取り消し・公開割合・rollback）は、`--yes`（MCP は `confirm: true`）を明示したときだけ行います（`rollback --validate-only` は検証だけなので不要）。上の「審査の取り消しはしません」は掲載情報の書き込みの話で、審査待ちの申請を取り消すのは `api cancel-submission --yes` を明示したときだけです。
+- `api` で書き込みを送った後に結果が分からないときは、終了コード 6 で止まり、自動では再試行しません。`api status` で確かめるまで再アップロードしないでください。
 
 ## 保存場所
 

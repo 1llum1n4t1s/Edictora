@@ -25,6 +25,7 @@ Ele funciona como uma única ferramenta de linha de comando (`edictora.exe`). É
 - **Imagens**: se um item tiver `images` na configuração, `pull`, `diff` e `push` também tratam as imagens da página (ícone da loja, capturas de tela, bloco promocional pequeno e marquee). Restrinja com `--only text|images|privacy` e `--image-scope all|global|localized`.
 - **Guia Privacidade**: se um item tiver `privacy` na configuração, `pull`, `diff` e `push` também tratam a guia «Privacidade» do painel (Privacy practices: descrição da finalidade única, justificativa de cada permissão e declaração de uso de dados). Restrinja com `--only privacy`. Salva apenas como rascunho; nunca envia para revisão.
 - **submit**: envia um item para revisão. Não altera a configuração "publicar automaticamente após a revisão".
+- **api**: chama a API da Chrome Web Store diretamente, sem abrir o Chrome (envio, publicação, situação, estatísticas etc.; as gravações exigem `--yes`).
 - **login**: abre o Chrome com o perfil dedicado para que você mesmo faça login no Google.
 - **update**: baixa e instala uma versão mais recente, se houver. Se você instalou o Edictora com o Setup, também é executado automaticamente quando você faz login no Windows; a versão Portable é atualizada manualmente com `current\edictora.exe update`.
 
@@ -202,10 +203,11 @@ edictora submit --item <id> --yes               # Submit one item for review
 |---|---|
 | 0 | Sucesso (sem diferenças) |
 | 1 | Erro de execução (falha em uma operação do painel, divergência na verificação, o mesmo perfil do Chrome em uso por outro edictora etc.) |
-| 2 | Argumentos ou configuração inválidos (o Chrome não é aberto) |
+| 2 | Argumentos ou configuração inválidos, ou variáveis de ambiente do `api` ausentes ou inválidas (o Chrome não é aberto) |
 | 3 | Diferenças encontradas (`diff`, ou `push` sem `--yes`) |
 | 4 | Gravação interrompida (revisão pendente ou não foi possível determinar o estado) |
 | 5 | Login necessário (a espera automática pelo login não foi concluída, ou o login expirou no meio do trabalho; ao executar de novo, uma janela de login é aberta se necessário) |
+| 6 | Resultado desconhecido ou aplicado só em parte (somente gravações do `api`; confira com `api status` antes de tentar de novo) |
 | 130 | Interrompido (Ctrl+C) |
 
 O andamento vai para a saída de erro padrão e os resultados vão para a saída padrão.
@@ -218,6 +220,31 @@ Para acompanhar o que acontece, adicione `--show-browser`. O `login` sempre most
 > Para encontrar a causa de uma falha, use a mensagem de erro e o instantâneo de texto da página salvo na falha.
 > - A mensagem de erro inclui o elemento que cobre o alvo, os limites do elemento e o tamanho da área visível.
 > - Os instantâneos da página (arquivos de texto que listam, linha por linha, a função, o nome, o valor, o estado e a posição de cada elemento visível) são salvos em `%LOCALAPPDATA%\Edictora.Data\diagnostics`, e a mensagem de erro mostra o caminho. Um instantâneo também é salvo quando `pull` ou `diff` não consegue ler o painel. O Edictora não faz capturas de tela.
+
+#### API da Chrome Web Store (`api`)
+
+Envio, publicação, situação e estatísticas são feitos com o `api`, que chama a API da Chrome Web Store (v2) diretamente, sem abrir o Chrome nem usar o `config.json`.
+
+```powershell
+edictora api status --item <id>                                       # ver a situação (somente leitura)
+edictora api upload-and-publish --item <id> --zip ext.zip --yes       # enviar um ZIP e mandar para revisão
+edictora api rollback --item <id> --new-version 1.2.4 --reason "..." --validate-only   # só validar (sem --yes)
+```
+
+| action | Descrição |
+|---|---|
+| `status` / `reviews` / `rating-summary` / `metrics` | Consulta a situação, as avaliações, o resumo das notas e as estatísticas (somente leitura) |
+| `upload` | Envia um ZIP como rascunho (`--zip`; exige `--yes`) |
+| `publish` | Manda o rascunho para revisão (`--staged` `--deploy-percentage` `--skip-review` `--block-on-warnings`; exige `--yes`) |
+| `upload-and-publish` | Envia e, somente se a conclusão do envio for confirmada, manda para revisão (exige `--yes`) |
+| `cancel-submission` | Cancela um envio pendente de revisão (exige `--yes`) |
+| `deploy-percentage` | Aumenta o percentual de implantação (`--percent`; exige `--yes`) |
+| `rollback` | Republica uma versão anterior como versão nova, sem revisão, para todos os usuários (`--new-version` `--reason`; exige `--yes`, exceto com `--validate-only`. Valide primeiro) |
+
+- A autenticação usa as variáveis de ambiente `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`, `CWS_REFRESH_TOKEN` (refresh token OAuth; contas de serviço não são aceitas) e `CWS_PUBLISHER_ID`. Se alguma faltar ou for inválida, o comando para com o código de saída 2 antes de qualquer requisição e mostra apenas os nomes das variáveis. Não há como mudar os destinos de conexão. `CWS_PUBLISHER_ID` precisa ser o seu publisherId real (não `me`; pelo menos 8 caracteres).
+- O JSON da CWS vai para a saída padrão; resumos e dicas, para a saída de erro. Valores secretos não aparecem na saída nem nos registros.
+- O código de saída 6 significa que, depois de enviada uma gravação, o resultado é desconhecido ou pode ter sido aplicado só em parte (também quando o envio ainda está sendo processado ou não pode ser confirmado, e quando a publicação falha depois do envio). Antes de enviar de novo ou tentar outra vez, confira com `edictora api status --item <id>`.
+- Ainda não foi verificado com a API real da Chrome Web Store.
 
 ### 4. Uso a partir de agentes de IA (MCP)
 
@@ -285,6 +312,9 @@ Se você usa um gateway MCP (como o Toolport), registre o mesmo comando (stdio, 
 | `edictora_pull` | Mostra os valores atuais (somente leitura) |
 | `edictora_push` | Reescreve os campos que diferem e os salva como rascunho. Sem `confirm: true`, mostra as diferenças e para (uma simulação). |
 | `edictora_submit` | Envia um item para revisão. `item` e `confirm: true` são obrigatórios. |
+| `edictora_api_*` (10) | API da Chrome Web Store: `status` `upload` `publish` `upload_and_publish` `cancel_submission` `deploy_percentage` `rollback` `reviews` `rating_summary` `metrics`. As 6 ferramentas de gravação exigem `confirm: true` (`rollback` não, com `validateOnly: true`). |
+
+- As ferramentas de API leem as variáveis `CWS_*` do env do servidor MCP. O registro direto feito pelo Setup no Claude Code e no Codex não define esse env; com esse registro, as ferramentas de API terminam com o código de saída 2. Acrescente `CWS_*` ao env da entrada de registro (no Toolport, por exemplo).
 
 - As ferramentas executam o mesmo código da CLI, com as mesmas salvaguardas e os mesmos códigos de saída. Cada resultado começa com o código de saída e o seu significado. Diferenças encontradas (3) não é tratado como erro.
 - Os clientes não podem optar por mostrar o navegador (`--show-browser`), executar `login` nem definir o perfil ou chrome.exe. O Chrome sempre é executado sem janela, exceto a janela de login descrita a seguir.
@@ -307,6 +337,9 @@ Se você usa um gateway MCP (como o Toolport), registre o mesmo comando (stdio, 
 - Os instantâneos de texto da página feitos em caso de falha são salvos em `%LOCALAPPDATA%\Edictora.Data\diagnostics`, nunca no seu repositório. Podem conter os valores dos campos da página do painel (o publisherId e o nome e o endereço de e-mail da sua conta do Google são ocultados).
 - As atualizações de imagens substituem apenas os locais que diferem. Não reordenam imagens, e nunca podem enviar para revisão (o código de imagens não tem como chamá-lo).
 - As atualizações da guia Privacidade alteram apenas os campos que diferem, nunca enviam para revisão (o código não tem como chamá-lo) e param sem gravar nada se as permissões do painel não corresponderem à configuração.
+
+- As gravações do `api` (envio, publicação, cancelamento, percentual de implantação, rollback) só são executadas com `--yes` (no MCP, `confirm: true`); `rollback --validate-only` apenas valida e não precisa. “Ele nunca cancela uma revisão”, acima, refere-se à gravação da ficha com `push`; um envio pendente só é cancelado com um `api cancel-submission --yes` explícito.
+- Se o resultado de uma gravação do `api` for desconhecido, o comando para com o código de saída 6 e não tenta de novo automaticamente. Não envie nada de novo antes de conferir com `api status`.
 
 ## Onde os arquivos ficam
 

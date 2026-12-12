@@ -6,10 +6,11 @@ Chrome Web Store（CWS）の掲載情報（説明・URL・画像・「プライ�
 
 - 手順は `services.rs`、画面操作は trait 越し、要素の選択は Rust の純粋関数: [architecture](docs/agents/architecture.md)・構成は [source-layout](docs/agents/source-layout.md)
 - Chrome は最小の起動引数・前面に出さない・プロファイルは削除しない・要素はラベルで探す。AI は `--show-browser` を使わない: [browser-automation](docs/agents/browser-automation.md)
-- 書き込みは許可リスト以外を止める。審査送信は 1 件ずつ明示。誤りは Chrome 前に終了コード 2: [write-safety](docs/agents/write-safety.md)
+- 書き込みは許可リスト以外を止める。審査送信は 1 件ずつ明示。誤りは Chrome 前に終了コード 2（`api` は環境変数の不足・不正も 2、結果不明は 6）: [write-safety](docs/agents/write-safety.md)
 - 掲載画像は画素ダイジェストで比較: [listing-images](docs/agents/listing-images.md)・画面操作は [image-slot-operations](docs/agents/image-slot-operations.md)
 - 「プライバシー」タブは設定に書いた欄だけ扱う: [privacy-tab](docs/agents/privacy-tab.md)
-- MCP は CLI の薄い皮。ツールは 5 つだけ: [mcp-server](docs/agents/mcp-server.md)
+- `edictora api <action>` は Chrome・設定・プロファイルのロックを使わず CWS API v2 を直接呼ぶ。書き込みは `--yes` 必須、結果不明は終了コード 6、認証の `CWS_*` を読むのは `main` だけ、接続先の差し替え手段は作らない。審査の取り消しは `api cancel-submission --yes` の明示時だけの例外: [cws-api](docs/design/cws-api.md)・[write-safety](docs/agents/write-safety.md)
+- MCP は CLI の薄い皮。ツールは 15 個だけ（掲載情報 5・`edictora_api_*` 10）: [mcp-server](docs/agents/mcp-server.md)
 - 自動更新（Velopack）と実行中ロック: [auto-update](docs/agents/auto-update.md)・自動更新を変える前に確認状況 [auto-update-verification](docs/agents/auto-update-verification.md) を読む
 - コメント・コミットは日本語、人向け文言は 9 言語、依存は最小限: [coding-conventions](docs/agents/coding-conventions.md)
 - 設定・プロファイル・ログの保存先と MSIX リダイレクト: [storage-paths](docs/agents/storage-paths.md)

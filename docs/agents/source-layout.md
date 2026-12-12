@@ -16,14 +16,15 @@ crates/edictora/
 │  ├─ dashboard/      … urls.rs / text.rs（画面の文言）/ page_scripts.rs（埋め込み JS の呼び出し）/ selectors/（要素の選択。mod.rs・images.rs・category.rs・privacy.rs）
 │  │                    write_gate.rs（書き込み可否）/ item_page.rs（1 操作ずつの実装）/ browser.rs（接続とログイン確認）
 │  │                    mod.rs の trait `EditorPage`（共通）/ `ListingPage`（テキストと審査送信）/ `ImagePage`（画像。審査送信なし）/ `PrivacyPage`（プライバシー。審査送信なし）が手順と画面操作の境目
-│  ├─ net/winhttp.rs  … WinHTTP の FFI（GET だけ、メモリかファイルへ受ける）。自動更新と画像の原本の取得が使う
+│  ├─ net/winhttp.rs  … WinHTTP の FFI（GET と、メモリ上の本文を 1 回で送る POST。応答はメモリかファイルへ受ける）。自動更新・画像の原本の取得・CWS API が使う
+│  ├─ cws_api/        … Chrome Web Store API v2（`edictora api`。Chrome は使わない）: endpoints.rs（接続先）/ auth.rs（環境変数とトークン）/ query.rs / outcome.rs（upload の判定・status の要約）/ redact.rs（伏せ字）/ actions.rs（action ごとの手順）/ mod.rs（`CwsClient`・`CwsApiSetup`）
 │  ├─ update/         … 自動更新: locate.rs / manifest.rs（sq.version）/ feed.rs / version.rs（SemVer）/ source.rs（配信元）
 │  │                    download.rs（ダウンロードと検証）/ hash.rs（CNG）/ lock.rs / apply.rs（Update.exe の起動）
 │  ├─ install/        … Velopack のフック（hooks.rs）と HKCU の Run・PATH（registry.rs）/ Claude Code・Codex への MCP 自動登録・解除（connect.rs）
 │  ├─ updater_main.rs … 更新用 exe（edictora-updater.exe、windows_subsystem = "windows"）の入口
 │  ├─ services.rs     … pull・diff・push・submit の手順と中止判断
-│  ├─ cli/            … args.rs（引数解析）/ mod.rs（実行と終了コード）/ diff_formatter.rs / relogin.rs
-│  ├─ mcp/mod.rs      … MCP サーバー（`edictora mcp`）。ツールの中身は CliApp::run を呼ぶだけ
+│  ├─ cli/            … args.rs（引数解析）/ mod.rs（実行と終了コード）/ diff_formatter.rs / relogin.rs / api_args.rs（`api` の引数解析）/ api.rs（`api` の実行と出力）
+│  ├─ mcp/mod.rs      … MCP サーバー（`edictora mcp`、15 ツール）。ツールの中身は CliApp::run を呼ぶだけ
 │  ├─ i18n.rs         … 利用者向け出力の表示言語（9 言語）と辞書の引き方（`tr!` / `trs!`、辞書は `locales/<タグ>.json`）
 │  ├─ logging.rs      … %LOCALAPPDATA%\Edictora.Data\logs。publisherId を伏せる
 │  ├─ redirect.rs     … MSIX 内からの起動時の保存先リダイレクトの検出・警告・専用領域の候補探し

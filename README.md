@@ -8,49 +8,49 @@ English | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [繁體�
 
 **A Windows tool that reads, compares and updates your Chrome Web Store listings in bulk, using source files kept in each extension's repository.**
 
-The CWS API can't read or write listings, so Edictora edits the Developer Dashboard via a dedicated Chrome profile over CDP.
+The CWS API can't read or write listings, so Edictora drives the Developer Dashboard in its own Chrome profile over CDP.
 
 > [!IMPORTANT]
-> Verified with the dashboard in **Japanese** (English is recognized but unverified). If a field or button can't be found, Edictora stops without changing anything.
+> Verified with the dashboard in **Japanese** (English is recognized but unverified). If a field or button can't be found, it stops without changing anything.
 
 ## Install
 
-Requires Windows 10/11 (x86_64), Chrome and a CWS developer account. `Edictora-win-Setup.exe` installs to `%LOCALAPPDATA%\Edictora` without admin rights and adds `edictora` to your user `Path`. It updates at sign-in or with `edictora update` (Portable: `current\edictora.exe update` only). Uninstalling keeps your data.
+Requires Windows 10/11 (x86_64), Chrome and a CWS developer account. `Edictora-win-Setup.exe` installs to `%LOCALAPPDATA%\Edictora` without admin rights and adds it to your user `Path`. It updates at sign-in or via `edictora update`; uninstalling keeps your data.
 
 ## Commands
 
 - `pull`: read current values. `diff` (default): show differences.
-- `push`: rewrite only differing fields, **save as draft**, reload and verify. Writes only with `--yes`.
+- `push`: rewrite only differing fields, **save as draft**, reload and verify (needs `--yes`).
 - `submit --item <id> --yes`: submit one item for review.
-- `login`: sign in to Google in the dedicated profile (`--wait 1-120` minutes).
-- `update`: install a newer version.
+- `login`: sign in to Google in the dedicated profile (`--wait 1-120` minutes). `update`: install a newer version.
+- `api <action> --item <id>`: call the Chrome Web Store API directly (no Chrome, no `config.json`). Actions: `status`, `upload`, `publish`, `upload-and-publish`, `cancel-submission`, `deploy-percentage`, `rollback`, `reviews`, `rating-summary`, `metrics`. Writes need `--yes` (`rollback --validate-only` doesn't).
 
 ```powershell
 edictora diff
 edictora push --item <id> --locale en --yes
-edictora diff --only privacy --item <id>
+edictora api upload-and-publish --item <id> --zip build\ext.zip --yes
 ```
 
-Chrome runs windowless. AI agents shouldn't use `--show-browser`; read the error and the snapshot in `%LOCALAPPDATA%\Edictora.Data\diagnostics`.
+`api` reads `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`, `CWS_REFRESH_TOKEN` (OAuth; service accounts aren't supported) and `CWS_PUBLISHER_ID` from the environment; the endpoints can't be changed. A missing or invalid variable stops with exit code 2 before any request. Not yet verified against the live API. `CWS_PUBLISHER_ID` must be your real publisher ID (not `me`; at least 8 characters).
 
-Exit codes: 0 success, 1 error, 2 invalid arguments/config (Chrome not opened), 3 differences, 4 write aborted, 5 sign-in required, 130 interrupted.
+Chrome runs windowless; AI agents shouldn't use `--show-browser` (read the error and the snapshot in `Edictora.Data\diagnostics`).
+
+Exit codes: 0 success, 1 error, 2 invalid arguments/config or missing `CWS_*` variables (Chrome not opened), 3 differences, 4 write aborted, 5 sign-in required, 6 outcome unknown or partly applied (`api` writes), 130 interrupted.
 
 ## Configuration
 
-`%APPDATA%\Edictora\config.json` (or `--config`). **Fields you leave out are never touched.** Unknown keys are errors; comments allowed.
+`%APPDATA%\Edictora\config.json` (or `--config`). **Omitted fields are never touched.** Unknown keys error; comments allowed.
 
 ```jsonc
 {
   "items": [{
     "itemId": "abcdefghijklmnopabcdefghijklmnop",
     "baseDir": "D:\\Dev\\MyExtension",
-    "category": "productivity",
     "locales": { "en": {
       "description": { "file": "webstore/listing.en.txt", "sectionStart": "^■ Description", "sectionEnd": "^■ Category" },
       "homepageUrl": "https://example.com/", "supportUrl": ""
     }},
-    "images": { "icon": "icons/icon-128.png", "smallTile": "tile-small.png", "marquee": "marquee.png",
-      "globalScreenshots": { "dir": "webstore/images/en" }, "localizedScreenshots": { "ja": { "dir": "webstore/images/ja" } } }
+    "images": { "icon": "icons/icon-128.png", "globalScreenshots": { "dir": "webstore/images/en" } }
   }]
 }
 ```
@@ -58,37 +58,30 @@ Exit codes: 0 success, 1 error, 2 invalid arguments/config (Chrome not opened), 
 - `googleAccount` (optional, top level): email of the account owning your items, for profiles signed in to several accounts. The dashboard opens with `authuser`; commands stop before writing if the signed-in account differs. Malformed: exit code 2.
 - URL fields: omit to leave alone; `""` means empty. **`homepageUrl` is required to submit for review**: if empty, `submit` stops with a dedicated error, and `push` / `diff` warn.
 - Sections are the lines between the headings (Rust `regex`, no lookaround); `""` means empty.
-- Images: PNG, checked before Chrome. Compared by decoded pixels; deleting an image takes effect immediately, so rerun a stopped push.
-- `privacy` (single purpose, permission justifications, data usage, policy URL): texts ≤1,000 chars; a permission-set mismatch stops `push`. `remoteCode` is unsupported. Category, images and privacy require the Japanese dashboard.
+- Images: PNG, checked before Chrome, compared by decoded pixels. Deleting an image takes effect immediately, so rerun a stopped push.
+- `privacy` (single purpose, permission justifications, data usage, policy URL): texts ≤1,000 chars; a permission-set mismatch stops `push`. `remoteCode` is unsupported. Category, images and privacy need the Japanese dashboard.
 
 ## Safeguards
 
-Fields are verified before and after saving; on mismatch it stops. Items pending review are never written. The profile is never deleted and used by one edictora at a time. No bulk submit.
+Fields are verified before and after saving. Items pending review are never written. The profile is never deleted and is used by one edictora at a time. No bulk submit. Listing writes never cancel a review; only `api cancel-submission --yes` does. On exit code 6, run `api status` before retrying and never re-upload.
 
 ## MCP server
 
-`edictora mcp` (stdio) exposes `edictora_list_items`, `_diff`, `_pull`, `_push` (needs `confirm: true`) and `_submit`. Setup registers it with Claude Code and Codex if on `PATH`, unless Toolport serves it (`mcpRegistration`: `auto`, `direct`, `off`).
-
-By hand, use the exe's absolute path:
+`edictora mcp` (stdio) exposes 15 tools: `edictora_list_items`, `_diff`, `_pull`, `_push` (needs `confirm: true`) and `_submit`, plus ten `edictora_api_*` (`status`, `upload`, `publish`, `upload_and_publish`, `cancel_submission`, `deploy_percentage`, `rollback`, `reviews`, `rating_summary`, `metrics`; the six writes need `confirm: true`, `rollback` not with `validateOnly: true`). The `api` tools read `CWS_*` from the server's env, which Setup's direct registration doesn't set (they exit 2 there; add the variables to the Toolport entry's env). Setup registers it with Claude Code and Codex on `PATH`, unless Toolport serves it (`mcpRegistration`: `auto`/`direct`/`off`). Manually:
 
 ```powershell
 claude mcp add --scope user edictora -- "$env:LOCALAPPDATA\Edictora\current\edictora.exe" mcp
-codex mcp add edictora -- "$env:LOCALAPPDATA\Edictora\current\edictora.exe" mcp
 ```
 
-JSON clients use the same exe with `"args": ["mcp"]`. On a gateway such as Toolport, raise the per-call timeout (`requestTimeoutMs`, e.g. `1800000`); 30 seconds cuts off diff and push.
+Codex (`codex mcp add edictora -- <exe> mcp`) and JSON clients (`"args": ["mcp"]`) use the same exe. On a gateway such as Toolport, raise the per-call timeout (e.g. `requestTimeoutMs: 1800000`); 30 s cuts off diff and push.
 
 ## Display language
 
-Nine languages; set `EDICTORA_LANGUAGE` (`ja`, `en`, `zh-CN`, `zh-TW`, `ko`, `es`, `fr`, `de`, `pt-BR`), else locale variables, else Windows. `edictora mcp` answers in English.
-
-## Files
-
-Config `%APPDATA%\Edictora`; profile, logs and diagnostics `%LOCALAPPDATA%\Edictora.Data`.
+Nine languages; set `EDICTORA_LANGUAGE` (`ja`, `en`, `zh-CN`, `zh-TW`, `ko`, `es`, `fr`, `de`, `pt-BR`), else locale variables, else Windows. `edictora mcp` answers in English. Config: `%APPDATA%\Edictora`; profile, logs, diagnostics: `%LOCALAPPDATA%\Edictora.Data`.
 
 ## Building
 
-`cargo build --release`, `cargo test` (Bun only for `page-scripts/`). Releases: [docs/release.md](docs/release.md).
+`cargo build --release`, `cargo test`. Releases: [docs/release.md](docs/release.md).
 
 ## License
 

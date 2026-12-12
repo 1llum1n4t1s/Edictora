@@ -4,7 +4,7 @@ Chrome Web Store の掲載情報（説明・URL・掲載画像・「プライバ
 
 ## 背景と目的
 
-CWS API に掲載情報の読み書きがないため、専用プロファイルの Chrome を CDP で操作して画面を書き換える。→ [背景と目的](docs/design/background-and-goals.md)
+CWS API に掲載情報の読み書きがないため、専用プロファイルの Chrome を CDP で操作して画面を書き換える。アップロード・公開・状況・統計は API（`edictora api`）で行う。→ [背景と目的](docs/design/background-and-goals.md)
 
 ## 構成
 
@@ -24,7 +24,7 @@ Rust（判断）と Bun + TypeScript（ページ内の情報収集）の 2 本�
 
 ## 重要な不変条件
 
-書き込みは明示時のみ・許可リスト方式・照合してから保存。→ [重要な不変条件](docs/design/invariants.md)
+書き込みは明示時のみ・許可リスト方式・照合してから保存（`api` の書き込みも `--yes` 必須）。→ [重要な不変条件](docs/design/invariants.md)
 
 ## 採用済みの設計判断
 
@@ -70,7 +70,11 @@ MSIX 内の保存先の仮想化を検出して警告する。→ [リダイレ�
 
 ### MCP サーバー（`edictora mcp`）
 
-CLI の薄い皮として提供する。→ [MCP サーバー](docs/design/mcp-server.md)・[自動登録と Toolport 判定](docs/design/mcp-registration.md)
+CLI の薄い皮として提供する（15 ツール）。→ [MCP サーバー](docs/design/mcp-server.md)・[自動登録と Toolport 判定](docs/design/mcp-registration.md)
+
+### Chrome Web Store API（`edictora api`）
+
+Chrome を使わず、CWS API v2 でアップロード・公開・状況・統計などを行う。書き込みは `--yes` 必須で、結果不明は終了コード 6。→ [Chrome Web Store API](docs/design/cws-api.md)
 
 ## 実画面での確認状況
 

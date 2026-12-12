@@ -4,9 +4,10 @@
 
 **CLI の薄い皮にする**。
 
-- ツールは `edictora_list_items` / `edictora_diff` / `edictora_pull` / `edictora_push` / `edictora_submit` だけで、中身は `CliApp::run` を呼び出力をメモリで受ける（手順・安全策・終了コード・伏せ字を二重に持たない）。
+- ツールは 15 個だけ。掲載情報の `edictora_list_items` / `edictora_diff` / `edictora_pull` / `edictora_push` / `edictora_submit` と、API の `edictora_api_*` 10 個（`status` / `upload` / `publish` / `upload_and_publish` / `cancel_submission` / `deploy_percentage` / `rollback` / `reviews` / `rating_summary` / `metrics`）。中身は `CliApp::run` を呼び出力をメモリで受ける（手順・安全策・終了コード・伏せ字を二重に持たない）。ツールを足すときは同じ薄い皮にし、ツール数を数えるテストと README の表を直す。
+- **API ツール**: 書き込みの 6 つ（upload・publish・upload_and_publish・cancel_submission・deploy_percentage・rollback）は `confirm: true` が無ければ CLI を呼ぶ前に誤りにする（rollback は `validateOnly: true` なら不要）。値は `--opt=value` の 1 引数で渡し、`zipPath` は絶対パスだけ。認証の `CWS_*` は `main` が読んで値で渡す。**Setup による Claude Code・Codex への直接登録には env が付かない**ので、その経路の API ツールは終了コード 2 で終わる（Toolport の登録の env に足す）。
 - **画面表示・login・update・プロファイル・chrome.exe の指定はツールに持たせない**（再ログイン時に CLI 側が表示つきの Chrome を自動で開く動きだけは例外で、説明文・INSTRUCTIONS に英語で書く。スキーマは `additionalProperties: false`）。
-- push / submit は `confirm: true` が無ければ書かず、`destructiveHint` を付ける。終了コード 3 は `isError: false`。
+- push / submit（と API の書き込み）は `confirm: true` が無ければ書かず、`destructiveHint` を付ける。終了コード 3 は `isError: false`。
 - 呼び出しは作業スレッド 1 本で順に実行し、`notifications/cancelled` で中断する。標準出力には JSON-RPC 以外を書かない。
 - **実行中ロックはサーバーの生存期間中ずっと共有で持つ**（`main.rs`）。プロファイルのロック（排他）は `CliApp::run` がツールの実行中だけ持つ。
 - 説明文には英語の検索語（Chrome Web Store・store listing・description）を入れ、ASCII だけにする（テストで固定）。

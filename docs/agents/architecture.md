@@ -4,6 +4,8 @@
 
 リポジトリとモジュールの構成は [source-layout.md](source-layout.md) を参照。
 
+**Chrome を使わない経路が 1 つある**: `edictora api`（CWS API v2 の直接呼び出し。`cws_api/`）。`config.json`・プロファイルのロックを使わず、環境変数 `CWS_*` を `main` だけが読んで値で渡す。設計は [Chrome Web Store API](../design/cws-api.md)。
+
 ## 手順と画面操作の分離
 
 - **手順は `services.rs` に置き、CLI は呼ぶだけにする。** 画面操作は trait（`ListingPage`・`ImagePage`・`PrivacyPage`）越しに行い、手順はテスト用の偽ページでブラウザなしに検証する。

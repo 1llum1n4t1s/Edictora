@@ -25,6 +25,7 @@
 - **图片**：如果配置中的项目写了 `images`，`pull`、`diff`、`push` 也会处理商店图片（商店图标、截图、小型宣传图块、宣传横幅）。可用 `--only text|images|privacy` 和 `--image-scope all|global|localized` 缩小范围。
 - **“隐私”标签页**：如果配置中的项目写了 `privacy`，`pull`、`diff`、`push` 也会处理控制台的“隐私”标签页（Privacy practices：单一用途说明、各权限的理由、数据使用披露）。可用 `--only privacy` 缩小范围。只保存为草稿，不会提交审核。
 - **submit**：将一个项目提交审核。不会更改“审核后自动发布”设置。
+- **api**：不打开 Chrome，直接调用 Chrome Web Store API（上传、发布、状态、统计等；写入操作需要 `--yes`）。
 - **login**：使用专用配置文件打开 Chrome，让您自行登录 Google。
 - **update**：如有新版本，则下载并安装。通过 Setup 安装 Edictora 时，还会在您登录 Windows 时自动运行；Portable 版可以用 `current\edictora.exe update` 手动更新。
 
@@ -202,10 +203,11 @@ edictora submit --item <id> --yes               # Submit one item for review
 |---|---|
 | 0 | 成功（无差异） |
 | 1 | 运行时错误（信息中心操作失败、验证不一致、同一 Chrome 配置文件正被另一个 edictora 使用等） |
-| 2 | 参数或配置无效（不会打开 Chrome） |
+| 2 | 参数或配置无效，或 `api` 的环境变量缺失或无效（不会打开 Chrome） |
 | 3 | 发现差异（`diff`，或未带 `--yes` 的 `push`） |
 | 4 | 写入已中止（审核中，或无法确定状态） |
 | 5 | 需要登录（自动等待登录未完成，或工作途中登录已过期；再次运行时，如有需要会打开登录窗口） |
+| 6 | 结果未知或可能只部分生效（仅限 `api` 的写入；重试前先用 `api status` 确认） |
 | 130 | 已中断（Ctrl+C） |
 
 进度输出到标准错误，结果输出到标准输出。
@@ -218,6 +220,31 @@ edictora submit --item <id> --yes               # Submit one item for review
 > 要查明失败原因，请使用错误消息和失败时保存的页面文本快照。
 > - 错误消息包含覆盖元素、元素的边界以及视口大小。
 > - 页面快照（按行列出每个可见元素的角色、名称、值、状态和位置的文本文件）保存到 `%LOCALAPPDATA%\Edictora.Data\diagnostics`，错误消息会显示路径。当 `pull` 或 `diff` 读取信息中心失败时，也会保存快照。Edictora 不会截取屏幕截图。
+
+#### Chrome Web Store API（`api`）
+
+上传、发布、状态和统计通过 `api` 完成：它不打开 Chrome，也不使用 `config.json`，而是直接调用 Chrome Web Store API（v2）。
+
+```powershell
+edictora api status --item <id>                                       # 查看状态（只读）
+edictora api upload-and-publish --item <id> --zip ext.zip --yes       # 上传 ZIP 并提交审核
+edictora api rollback --item <id> --new-version 1.2.4 --reason "..." --validate-only   # 仅验证（不需要 --yes）
+```
+
+| action | 说明 |
+|---|---|
+| `status` / `reviews` / `rating-summary` / `metrics` | 获取状态、评价、评分汇总、统计（只读） |
+| `upload` | 将 ZIP 上传为草稿（`--zip`；需要 `--yes`） |
+| `publish` | 将草稿提交审核（`--staged` `--deploy-percentage` `--skip-review` `--block-on-warnings`；需要 `--yes`） |
+| `upload-and-publish` | 上传，仅在确认上传完成后提交审核（需要 `--yes`） |
+| `cancel-submission` | 取消待审核的申请（需要 `--yes`） |
+| `deploy-percentage` | 提高分阶段发布的比例（`--percent`；需要 `--yes`） |
+| `rollback` | 将旧版本作为新版本不经审核重新发布给所有用户（`--new-version` `--reason`；需要 `--yes`，`--validate-only` 则不需要。请先验证） |
+
+- 认证使用环境变量 `CWS_CLIENT_ID`、`CWS_CLIENT_SECRET`、`CWS_REFRESH_TOKEN`（OAuth refresh token；不支持 service account）和 `CWS_PUBLISHER_ID`。缺失或无效时，会在发出任何请求之前以退出码 2 停止，并且只显示变量名。无法更改连接目标。`CWS_PUBLISHER_ID` 必须是实际的 publisherId（不能用 `me`，至少 8 个字符）。
+- CWS 返回的 JSON 输出到标准输出，摘要和建议输出到标准错误。机密值不会出现在输出和日志中。
+- 退出码 6 表示发出写入请求后结果未知，或可能只部分生效（包括上传仍在处理或无法确认完成，以及上传后发布失败）。重新上传或重试之前，请先用 `edictora api status --item <id>` 确认。
+- 尚未用真实的 Chrome Web Store API 验证过。
 
 ### 4. 从 AI 代理使用（MCP）
 
@@ -285,6 +312,9 @@ args = ["mcp"]
 | `edictora_pull` | 显示当前值（只读） |
 | `edictora_push` | 重写有差异的字段并保存为草稿。未带 `confirm: true` 时，只显示差异并停止（试运行）。 |
 | `edictora_submit` | 将一个项目提交审核。必须提供 `item` 和 `confirm: true`。 |
+| `edictora_api_*`（10 个） | Chrome Web Store API：`status` `upload` `publish` `upload_and_publish` `cancel_submission` `deploy_percentage` `rollback` `reviews` `rating_summary` `metrics`。6 个写入工具必须提供 `confirm: true`（`rollback` 在 `validateOnly: true` 时不需要）。 |
+
+- API 工具从 MCP 服务器的 env 读取环境变量 `CWS_*`。Setup 直接注册到 Claude Code 和 Codex 时不会设置 env，因此那样注册后 API 工具会以退出码 2 结束。请把 `CWS_*` 加到 Toolport 等注册项的 env 中。
 
 - 这些工具运行与 CLI 相同的代码，具有相同的保护措施和退出码。每个结果都以退出码及其含义开头。发现差异（3）不被视为错误。
 - 客户端无法选择显示浏览器（`--show-browser`）、运行 `login`，也无法设置配置文件或 chrome.exe。除下面所说的登录窗口外，Chrome 始终在无窗口状态下运行。
@@ -307,6 +337,9 @@ args = ["mcp"]
 - 失败时保存的页面文本快照保存到 `%LOCALAPPDATA%\Edictora.Data\diagnostics`，绝不会保存到您的仓库中。其中可能包含信息中心页面上字段的值（publisherId 以及 Google 账号的姓名和电子邮件地址会被遮盖）。
 - 图片更新只替换有差异的位置。不会调整顺序，更不可能提交审核（图片处理中没有调用提交的途径）。
 - “隐私”标签页的更新只改动有差异的字段，不会提交审核（代码中没有可调用的途径）；如果控制台上的权限与配置不一致，会在写入任何内容之前停止。
+
+- `api` 的写入操作（上传、发布、取消、发布比例、rollback）只有在明确指定 `--yes`（MCP 为 `confirm: true`）时才会执行（`rollback --validate-only` 仅验证，不需要）。上面的“绝不会取消审核”针对的是 `push` 对商店信息的写入；取消待审核的申请只能通过明确指定 `api cancel-submission --yes` 来完成。
+- 发出 `api` 写入请求后结果未知时，会以退出码 6 停止，不会自动重试。在用 `api status` 确认之前，请勿重新上传。
 
 ## 文件存放位置
 

@@ -25,6 +25,7 @@
 - **圖片**：如果設定中的項目寫了 `images`，`pull`、`diff`、`push` 也會處理商店圖片（商店圖示、截圖、小型宣傳圖塊、宣傳橫幅）。可用 `--only text|images|privacy` 與 `--image-scope all|global|localized` 縮小範圍。
 - **「隱私」分頁**：如果設定中的項目寫了 `privacy`，`pull`、`diff`、`push` 也會處理後台的「隱私」分頁（Privacy practices：單一用途說明、各權限的理由、資料使用揭露）。可用 `--only privacy` 縮小範圍。只儲存為草稿，不會送出審核。
 - **submit**：將一個項目提交審查。不會變更「審查通過後自動發布」的設定。
+- **api**：不開啟 Chrome，直接呼叫 Chrome Web Store API（上傳、發布、狀態、統計等；寫入操作需要 `--yes`）。
 - **login**：以專用設定檔開啟 Chrome，讓您自行登入 Google。
 - **update**：若有新版本，則下載並安裝。以 Setup 安裝 Edictora 時，還會在您登入 Windows 時自動執行；Portable 版可以用 `current\edictora.exe update` 手動更新。
 
@@ -202,10 +203,11 @@ edictora submit --item <id> --yes               # Submit one item for review
 |---|---|
 | 0 | 成功（無差異） |
 | 1 | 執行階段錯誤（資訊主頁操作失敗、驗證不一致、同一 Chrome 設定檔正由另一個 edictora 使用等） |
-| 2 | 引數或組態無效（不會開啟 Chrome） |
+| 2 | 引數或組態無效，或 `api` 的環境變數缺少或無效（不會開啟 Chrome） |
 | 3 | 發現差異（`diff`，或未加 `--yes` 的 `push`） |
 | 4 | 寫入已中止（審查中，或無法判斷狀態） |
 | 5 | 需要登入（自動等待登入未完成，或作業途中登入已過期；再次執行時，如有需要會開啟登入視窗） |
+| 6 | 結果未知或可能只部分生效（僅限 `api` 的寫入；重試前先用 `api status` 確認） |
 | 130 | 已中斷（Ctrl+C） |
 
 進度會輸出到標準錯誤，結果會輸出到標準輸出。
@@ -218,6 +220,31 @@ edictora submit --item <id> --yes               # Submit one item for review
 > 若要找出失敗的原因，請使用錯誤訊息，以及失敗時儲存的頁面文字快照。
 > - 錯誤訊息包含遮住目標的元素、該元素的邊界，以及可視區域的大小。
 > - 頁面快照（逐行列出每個可見元素的角色、名稱、值、狀態與位置的文字檔）會儲存到 `%LOCALAPPDATA%\Edictora.Data\diagnostics`，錯誤訊息會顯示其路徑。當 `pull` 或 `diff` 讀取資訊主頁失敗時，也會儲存快照。Edictora 不會擷取螢幕截圖。
+
+#### Chrome Web Store API（`api`）
+
+上傳、發布、狀態與統計透過 `api` 完成：它不開啟 Chrome，也不使用 `config.json`，而是直接呼叫 Chrome Web Store API（v2）。
+
+```powershell
+edictora api status --item <id>                                       # 查看狀態（唯讀）
+edictora api upload-and-publish --item <id> --zip ext.zip --yes       # 上傳 ZIP 並提交審查
+edictora api rollback --item <id> --new-version 1.2.4 --reason "..." --validate-only   # 僅驗證（不需要 --yes）
+```
+
+| action | 說明 |
+|---|---|
+| `status` / `reviews` / `rating-summary` / `metrics` | 取得狀態、評論、評分彙總、統計（唯讀） |
+| `upload` | 將 ZIP 上傳為草稿（`--zip`；需要 `--yes`） |
+| `publish` | 將草稿提交審查（`--staged` `--deploy-percentage` `--skip-review` `--block-on-warnings`；需要 `--yes`） |
+| `upload-and-publish` | 上傳，僅在確認上傳完成後提交審查（需要 `--yes`） |
+| `cancel-submission` | 取消待審查的申請（需要 `--yes`） |
+| `deploy-percentage` | 提高分階段發布的比例（`--percent`；需要 `--yes`） |
+| `rollback` | 將舊版本作為新版本，不經審查重新發布給所有使用者（`--new-version` `--reason`；需要 `--yes`，`--validate-only` 則不需要。請先驗證） |
+
+- 驗證使用環境變數 `CWS_CLIENT_ID`、`CWS_CLIENT_SECRET`、`CWS_REFRESH_TOKEN`（OAuth refresh token；不支援 service account）與 `CWS_PUBLISHER_ID`。缺少或無效時，會在送出任何要求之前以結束代碼 2 停止，並且只顯示變數名稱。無法變更連線目標。`CWS_PUBLISHER_ID` 必須是實際的 publisherId（不可用 `me`，至少 8 個字元）。
+- CWS 回傳的 JSON 輸出到標準輸出，摘要與建議輸出到標準錯誤。機密值不會出現在輸出與記錄中。
+- 結束代碼 6 表示送出寫入要求後結果未知，或可能只部分生效（包括上傳仍在處理或無法確認完成，以及上傳後發布失敗）。重新上傳或重試之前，請先用 `edictora api status --item <id>` 確認。
+- 尚未以真實的 Chrome Web Store API 驗證過。
 
 ### 4. 從 AI 代理程式使用（MCP）
 
@@ -285,6 +312,9 @@ args = ["mcp"]
 | `edictora_pull` | 顯示目前的值（唯讀） |
 | `edictora_push` | 重寫有差異的欄位並儲存為草稿。未指定 `confirm: true` 時，只顯示差異並停止（試執行）。 |
 | `edictora_submit` | 將一個項目提交審查。必須提供 `item` 與 `confirm: true`。 |
+| `edictora_api_*`（10 個） | Chrome Web Store API：`status` `upload` `publish` `upload_and_publish` `cancel_submission` `deploy_percentage` `rollback` `reviews` `rating_summary` `metrics`。6 個寫入工具必須提供 `confirm: true`（`rollback` 在 `validateOnly: true` 時不需要）。 |
+
+- API 工具會從 MCP 伺服器的 env 讀取環境變數 `CWS_*`。Setup 直接註冊到 Claude Code 與 Codex 時不會設定 env，因此以那種方式註冊後，API 工具會以結束代碼 2 結束。請把 `CWS_*` 加到 Toolport 等註冊項目的 env 中。
 
 - 這些工具執行的程式碼與 CLI 相同，具有相同的防護機制與結束代碼。每個結果都以結束代碼及其意義開頭。發現差異（3）不會被視為錯誤。
 - 用戶端無法選擇顯示瀏覽器（`--show-browser`）、執行 `login`，也無法設定設定檔或 chrome.exe。除下面所說的登入視窗外，Chrome 一律以無視窗方式執行。
@@ -307,6 +337,9 @@ args = ["mcp"]
 - 失敗時儲存的頁面文字快照會儲存到 `%LOCALAPPDATA%\Edictora.Data\diagnostics`，絕不會儲存到您的儲存庫。其中可能包含資訊主頁上欄位的值（publisherId 以及 Google 帳戶的姓名與電子郵件地址會被遮蔽）。
 - 圖片更新只取代有差異的位置。不會調整順序，更不可能送出審核（圖片處理中沒有呼叫送出的途徑）。
 - 「隱私」分頁的更新只更動有差異的欄位，不會送出審核（程式碼中沒有可呼叫的途徑）；如果後台上的權限與設定不一致，會在寫入任何內容之前停止。
+
+- `api` 的寫入操作（上傳、發布、取消、發布比例、rollback）只有在明確指定 `--yes`（MCP 為 `confirm: true`）時才會執行（`rollback --validate-only` 僅驗證，不需要）。上面的「絕不會取消審查」針對的是 `push` 對商店資訊的寫入；取消待審查的申請只能透過明確指定 `api cancel-submission --yes` 來完成。
+- 送出 `api` 寫入要求後結果未知時，會以結束代碼 6 停止，不會自動重試。在用 `api status` 確認之前，請勿重新上傳。
 
 ## 檔案儲存位置
 

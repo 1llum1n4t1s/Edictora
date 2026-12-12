@@ -29,6 +29,17 @@
 - 言語が 1 つだけのアイテム。15 件の全アイテムでの読み出し。
 - 英語表示のダッシュボード: 文言セット（`text.rs` の EN）・成功メッセージの判定・ステータスの語は暫定値。確かめるまで英語の画面での `push` / `submit` は利用者の確認のうえで行う。
 
+## Chrome Web Store API（`edictora api`）
+
+**読み取りの action（`status` / `rating-summary` / `reviews` / `metrics`）は 2026-12-12 に実際の CWS API で確認した**（OAuth のトークン取得・v2 のパス・応答の伏せ字・終了コード 0）。**書き込みの action は実 API で未確認**（127.0.0.1 の偽サーバーのテストのみ）。偽サーバーで確認できているのは、偽サーバーでの要求・応答の組み立て、空本文の POST にも `Content-Length: 0` が付くこと、伏せ字、終了コードの対応づけ。未確認:
+
+- `publish` が、保存済みの掲載情報の下書きも一緒に審査へ出すか。
+- v2 の `upload` が非同期の状態（処理中など）を返す条件と、その後の `uploadState` の遷移（処理中・判定不能は終了コード 6 にして publish に進ませないが、実際の応答の形は推測）。
+- エラーの助言の判定が、実際のエラー応答の形に合うか（`status` の要約は実応答で出ることを確認済み）。
+- `rollback`・`deploy-percentage`・`cancel-submission` の実応答。
+
+詳細は [Chrome Web Store API](cws-api.md)。
+
 ## 自動更新
 
 検証用 packId `EdictoraTest` でインストール・更新・アンインストールを実機確認済み。実署名・本番配信などは未確認。詳細は [自動更新の確認状況](../agents/auto-update-verification.md)。
