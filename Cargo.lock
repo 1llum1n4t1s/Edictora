@@ -86,7 +86,7 @@ dependencies = [
 
 [[package]]
 name = "edictora"
-version = "1.0.24"
+version = "1.0.25"
 dependencies = [
  "regex",
  "serde",
