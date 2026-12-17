@@ -11,8 +11,8 @@
 //!     "baseDir": ".",                     // 任意。相対パスの基準（既定は設定ファイルの場所）
 //!     "locales": {                        // キーは AMO のロケール名（en-US・ja・pt-BR …）
 //!       "en-US": {
-//!         "name": "My Addon",             // 50 文字まで
-//!         "summary": "…",                 // 250 文字まで
+//!         "name": "My Addon",             // 50 文字まで（下の取り出し元の形でも書ける）
+//!         "summary": { "file": "store/en.md", "sectionStart": "^# Summary", "sectionEnd": "^# " }, // 250 文字まで
 //!         "description": { "file": "store/en.md", "sectionStart": "^# Description", "sectionEnd": "^# " },
 //!         "homepage": "https://example.com/",
 //!         "supportUrl": "https://example.com/support",
@@ -34,6 +34,8 @@
 //!   読むまで分からないが、どのロケールでも空は誤りなので設定の読込で十分。書き込み前の組み立て（`amo::patch`）でも
 //!   空の値を拒否する）。
 //! - `description`・`privacyPolicy` は Chrome の `items` の説明と同じ `file` / `sectionStart` / `sectionEnd`（`TextSource`）。
+//!   `name`・`summary` は文字列か同じ `TextSource`。ファイルから取り出した値の空・文字数の検査は、中身を読む
+//!   `amo::expected` で行う（通信の前）。
 //! - `caption` は文字列（既定ロケールの説明）か、ロケール名をキーにしたオブジェクト。
 
 use std::collections::HashSet;
@@ -41,6 +43,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+use serde::de::value::MapAccessDeserializer;
 use serde::de::{MapAccess, Visitor};
 
 use super::{
@@ -84,13 +87,22 @@ pub struct AmoAddonConfig {
 pub struct AmoLocaleConfig {
     /// AMO のロケール名（`en-US`・`ja` など。区切りは「-」に正規化済み。大文字小文字は書いたまま）
     pub code: String,
-    pub name: Option<String>,
-    pub summary: Option<String>,
+    pub name: Option<AmoText>,
+    pub summary: Option<AmoText>,
     pub description: Option<TextSource>,
     pub homepage: Option<String>,
     pub support_url: Option<String>,
     pub support_email: Option<String>,
     pub privacy_policy: Option<TextSource>,
+}
+
+/// `name`・`summary` の正本
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AmoText {
+    /// 設定に書いた文字列（trim・文字数は検査済み）
+    Literal(String),
+    /// ファイルからの取り出し元（中身の検査は期待値を作るとき）
+    Source(TextSource),
 }
 
 /// スクリーンショット 1 枚（検証済み）
@@ -128,8 +140,8 @@ pub(super) struct AmoAddonDto {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct AmoLocaleDto {
-    name: Option<String>,
-    summary: Option<String>,
+    name: Option<AmoTextDto>,
+    summary: Option<AmoTextDto>,
     description: Option<TextSourceDto>,
     homepage: Option<String>,
     support_url: Option<String>,
@@ -142,6 +154,41 @@ struct AmoLocaleDto {
 struct AmoScreenshotDto {
     file: Option<String>,
     caption: Option<AmoCaptionDto>,
+}
+
+/// 文字列か `{ file, sectionStart, sectionEnd }`
+#[derive(Debug)]
+enum AmoTextDto {
+    Text(String),
+    Source(TextSourceDto),
+}
+
+// `untagged` の derive だと、キーの書き間違いが「どの形にも当てはまらない」になるので自前で読む
+impl<'de> Deserialize<'de> for AmoTextDto {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = AmoTextDto;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str(r#""…" | { "file", "sectionStart", "sectionEnd" }"#)
+            }
+            fn visit_str<E: serde::de::Error>(
+                self,
+                value: &str,
+            ) -> std::result::Result<Self::Value, E> {
+                Ok(AmoTextDto::Text(value.to_string()))
+            }
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                TextSourceDto::deserialize(MapAccessDeserializer::new(map)).map(AmoTextDto::Source)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -324,8 +371,8 @@ fn parse_locale(
     place: &str,
     base_dir: &Path,
 ) -> Result<AmoLocaleConfig> {
-    let name = text_value(dto.name, "name", place, Some(MAX_NAME_CHARS))?;
-    let summary = text_value(dto.summary, "summary", place, Some(MAX_SUMMARY_CHARS))?;
+    let name = amo_text(dto.name, "name", place, MAX_NAME_CHARS, base_dir)?;
+    let summary = amo_text(dto.summary, "summary", place, MAX_SUMMARY_CHARS, base_dir)?;
     let description = text_source(dto.description, "description", place, base_dir)?;
     let privacy_policy = text_source(dto.privacy_policy, "privacyPolicy", place, base_dir)?;
     let homepage = url_value(dto.homepage, "homepage", place)?;
@@ -372,7 +419,19 @@ fn text_value(
     place: &str,
     max_chars: Option<usize>,
 ) -> Result<Option<String>> {
-    let Some(value) = value else { return Ok(None) };
+    value
+        .map(|value| check_text(&value, key, place, max_chars))
+        .transpose()
+}
+
+/// 文字列の欄の値の検査（空は誤り。`max_chars` を超えたら誤り）。戻り値は trim 後の値。
+/// ファイルから取り出した `name`・`summary` にも同じ検査を使う
+pub(crate) fn check_text(
+    value: &str,
+    key: &str,
+    place: &str,
+    max_chars: Option<usize>,
+) -> Result<String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return Err(empty_error(place, key));
@@ -387,7 +446,29 @@ fn text_value(
             max = max
         )));
     }
-    Ok(Some(trimmed.to_string()))
+    Ok(trimmed.to_string())
+}
+
+/// `name`・`summary`（文字列か取り出し元）
+fn amo_text(
+    dto: Option<AmoTextDto>,
+    key: &str,
+    place: &str,
+    max_chars: usize,
+    base_dir: &Path,
+) -> Result<Option<AmoText>> {
+    Ok(match dto {
+        None => None,
+        Some(AmoTextDto::Text(value)) => Some(AmoText::Literal(check_text(
+            &value,
+            key,
+            place,
+            Some(max_chars),
+        )?)),
+        Some(AmoTextDto::Source(source)) => {
+            text_source(Some(source), key, place, base_dir)?.map(AmoText::Source)
+        }
+    })
 }
 
 fn url_value(value: Option<String>, key: &str, place: &str) -> Result<Option<String>> {

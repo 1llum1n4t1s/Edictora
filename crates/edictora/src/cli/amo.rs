@@ -511,13 +511,13 @@ mod tests {
     use crate::amo::snapshot::{fixtures, normalize_addon, normalize_policy};
     use crate::amo_api::AmoEnv;
     use crate::config::TextSource;
-    use crate::config::amo::{AmoAddonConfig, AmoLocaleConfig};
+    use crate::config::amo::{AmoAddonConfig, AmoLocaleConfig, AmoText};
 
     /// 名前だけを持つロケールの設定
     fn locale_config(code: &str) -> AmoLocaleConfig {
         AmoLocaleConfig {
             code: code.to_string(),
-            name: Some(format!("name {code}")),
+            name: Some(AmoText::Literal(format!("name {code}"))),
             summary: None,
             description: None,
             homepage: None,

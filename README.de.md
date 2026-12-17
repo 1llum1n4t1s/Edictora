@@ -347,6 +347,7 @@ Wenn Sie ein MCP-Gateway verwenden (etwa Toolport), registrieren Sie denselben B
 }
 ```
 
+- `name` und `summary` akzeptieren eine Zeichenfolge oder dasselbe `file` / `sectionStart` / `sectionEnd`-Objekt wie `description`. `description` und `privacyPolicy` werden als reiner Text behandelt: Markdown-Zeichen werden maskiert, damit sie wie geschrieben erscheinen, und URLs, aus denen AMO Links macht, gelten weiterhin als gleich.
 - Die Authentifizierung nutzt die Umgebungsvariablen `AMO_JWT_ISSUER` und `AMO_JWT_SECRET` (Ihr AMO-API-Schlüssel). Der Endpunkt lässt sich nicht ändern. Fehlen sie oder sind sie ungültig, stoppt das Programm vor jeder Anfrage mit Exitcode 2. Pro Anfrage wird ein JWT erzeugt; beim Laden von Bildern wird es nie mitgeschickt.
 - `pull` und `diff` zeigen nur an. `diff` endet mit 3 bei Unterschieden und mit 1, wenn ein Feld nicht vergleichbar ist (etwa ein Symbol in anderer Größe).
 - `push` erfordert genau ein `--item` und `--yes`, liest und vergleicht immer zuerst und schreibt nur in öffentliche, nicht deaktivierte Erweiterungen (sonst Exitcode 4). Reihenfolge: Felder, Datenschutzerklärung, Screenshots (anlegen, umsortieren, übrige löschen), Symbol; danach wird zur Prüfung neu gelesen. **AMO kann diese Änderungen sofort und ohne Prüfung veröffentlichen.**

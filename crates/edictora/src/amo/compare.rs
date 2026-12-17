@@ -3,6 +3,8 @@
 //! - 設定に書いた欄だけを、ロケールごと・欄ごとに比べる（書いていないロケール・欄は対象外）。
 //! - テキストは改行を `\n` に寄せ、前後の空白を落として完全一致で比べる。AMO のロケールのキーは大文字小文字を
 //!   区別せずに探す（設定の `en-us` と API の `en-US`）。API に無いロケール・値は、空の値として差分にする。
+//! - `description`・`privacyPolicy` は AMO が Markdown として扱うので、読み出し値を平文に戻してから比べる
+//!   （[`super::plain_body`]。戻せないものは差分）。それ以外の欄は読み出し値のまま比べる。
 //! - カテゴリ・タグは順序を無視した集合で比べる。
 //! - スクリーンショットは `position` の順に、枚数 → 画像の寸法（`image_size`）→ 画素ダイジェスト → キャプションの順。
 //!   寸法が違えば原本を取らずに差分にする（取るべき URL は [`needed_image_urls`]）。取れない・デコードできない原本は
@@ -14,6 +16,7 @@ use std::collections::BTreeMap;
 use crate::config::amo::AmoCaption;
 
 use super::expected::{ExpectedAddon, ExpectedImage, ExpectedLocale};
+use super::plain_body::{normalize_body, read_amo_plain_body};
 use super::snapshot::{AddonSnapshot, LocalizedText, PolicySnapshot, PreviewSnapshot};
 
 /// ロケール単位のテキスト欄
@@ -54,6 +57,11 @@ impl AmoField {
             AmoField::SupportEmail => "support_email",
             AmoField::PrivacyPolicy => "privacy_policy",
         }
+    }
+
+    /// AMO が Markdown として扱う欄か（送るときと比べるときに [`super::plain_body`] を通す）
+    pub fn is_markdown(self) -> bool {
+        matches!(self, AmoField::Description | AmoField::PrivacyPolicy)
     }
 
     /// 並び順（表示・本文の組み立ての順）
@@ -276,8 +284,7 @@ fn compare_texts(
                 },
             };
             let got = lookup(actual_map, &locale.code).unwrap_or_default();
-            let (want, got) = (normalize_text(want), normalize_text(got));
-            if want != got {
+            if let Some((want, got)) = text_difference(field, want, got) {
                 result.differences.push(Difference {
                     target,
                     expected: want,
@@ -285,6 +292,20 @@ fn compare_texts(
                 });
             }
         }
+    }
+}
+
+/// テキストの欄が違うときの（期待値, 現在値）。Markdown の欄は現在値を平文に戻して比べ、
+/// 戻せないものは一致にせず、現在値を AMO が返したまま示す
+fn text_difference(field: AmoField, want: &str, got: &str) -> Option<(String, String)> {
+    if !field.is_markdown() {
+        let (want, got) = (normalize_text(want), normalize_text(got));
+        return (want != got).then_some((want, got));
+    }
+    let want = normalize_body(want);
+    match read_amo_plain_body(got) {
+        Some(plain) => (want != plain).then_some((want, plain)),
+        None => Some((want, normalize_body(got))),
     }
 }
 
@@ -482,6 +503,36 @@ mod tests {
     }
 
     #[test]
+    fn markdownの欄だけは読み出し値を平文に戻して比べる() {
+        let mut snapshot = snapshot();
+        let mut set = |name: &str, description: &str| {
+            snapshot.name.insert("en-US".into(), name.into());
+            snapshot
+                .description
+                .insert("en-US".into(), description.into());
+            snapshot.clone()
+        };
+        let mut en = locale("en-US");
+        en.name = Some("A & B".into());
+        en.description = Some("A & B".into());
+        let expected = addon(vec![en]);
+        let diff = |snapshot: &AddonSnapshot| {
+            compare(&expected, snapshot, None, &RemoteDigests::new())
+                .differences
+                .into_iter()
+                .map(|d| d.actual)
+                .collect::<Vec<_>>()
+        };
+        assert!(diff(&set("A & B", "A &amp; B\r\n")).is_empty());
+        // name は厳密に比べる。説明の差は平文で、平文に戻せなければ返ったまま示す
+        assert_eq!(diff(&set("A &amp; B", "A &amp; C")), ["A &amp; B", "A & C"]);
+        assert_eq!(
+            diff(&set("A & B", "<b>A &amp; B</b>")),
+            ["<b>A &amp; B</b>"]
+        );
+    }
+
+    #[test]
     fn apiに無いロケールと値は空として差分にする() {
         let mut fr = locale("fr");
         fr.name = Some("Exemple".into());
@@ -524,7 +575,7 @@ mod tests {
     fn プライバシーポリシーは規約の応答と比べる() {
         let policy = normalize_policy(&policy_json()).unwrap();
         let mut en = locale("en-US");
-        en.privacy_policy = Some("<p>We collect nothing.</p>".into());
+        en.privacy_policy = Some("We collect nothing.".into());
         let mut ja = locale("ja");
         ja.privacy_policy = Some("別の文".into());
         let c = compare(
@@ -767,7 +818,7 @@ mod tests {
             "https://example.com/",
             "https://example.com/support",
             "support@example.com",
-            "<p>We collect nothing.</p>",
+            "We collect nothing.",
         ]);
         let c = compare(
             &a,
@@ -825,12 +876,7 @@ mod tests {
                     "e@example.com",
                     "support@example.com"
                 ),
-                field_diff(
-                    "en-US",
-                    AmoField::PrivacyPolicy,
-                    "p",
-                    "<p>We collect nothing.</p>"
-                ),
+                field_diff("en-US", AmoField::PrivacyPolicy, "p", "We collect nothing."),
             ]
         );
         assert_eq!(c.incomparable, vec![]);

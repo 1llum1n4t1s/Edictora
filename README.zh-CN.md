@@ -347,6 +347,7 @@ args = ["mcp"]
 }
 ```
 
+- `name` 和 `summary` 可以写字符串，也可以写与 `description` 相同的 `file` / `sectionStart` / `sectionEnd` 对象。`description` 和 `privacyPolicy` 按纯文本处理：Markdown 符号会转义后发送，从而按原样显示；被 AMO 变成链接的 URL 仍判定为一致。
 - 认证使用环境变量 `AMO_JWT_ISSUER` 和 `AMO_JWT_SECRET`（AMO 的 API 密钥）。端点不可更改。缺失或无效时，在发送任何请求之前以退出代码 2 停止。JWT 每个请求生成一次，获取图片时不会附带。
 - `pull` 和 `diff` 只显示。`diff` 有差异时退出代码为 3，有无法比较的字段（例如以其他尺寸提供的图标）时为 1。
 - `push` 必须恰好指定 1 个 `--item` 并加上 `--yes`，总是先读取并比较，且只写入已公开且未被停用的扩展程序（否则退出代码 4）。顺序：各字段 → 隐私政策 → 屏幕截图（创建 → 排序 → 删除多余的）→ 图标，写入后重新读取确认。**写入 AMO 可能不经审核而立即公开。**

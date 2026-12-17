@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use common::{Scratch, config_err, png_bytes, test_paths};
 use edictora::amo::expected::build_expected;
-use edictora::config::amo::AmoCaption;
+use edictora::config::amo::{AmoCaption, AmoText};
 use edictora::config::{self, EdictoraConfig};
 
 /// 作業フォルダー（`repo/` に正本ファイルを置く）
@@ -76,7 +76,7 @@ fn 全部の欄を読み込める() {
     let codes: Vec<_> = addon.locales.iter().map(|l| l.code.as_str()).collect();
     assert_eq!(codes, ["en-US", "ja"]);
     let en = &addon.locales[0];
-    assert_eq!(en.name.as_deref(), Some("My Addon"));
+    assert_eq!(en.name, Some(AmoText::Literal("My Addon".into())));
     assert_eq!(en.support_email.as_deref(), Some("support@example.com"));
     assert!(
         en.description

@@ -271,6 +271,49 @@ fn render_addon(store: &Store, origin: &str) -> Value {
     v
 }
 
+/// Markdown の欄を実 AMO の読み出しの形にする。backslash のエスケープを外し、明示リンク `[URL](URL)` と
+/// 裸の URL は外部リンクの中継を指す `<a>` にする（文字参照はそのまま残る）
+fn amo_rendered(sent: &Value) -> Value {
+    let mut plain = String::new();
+    let mut chars = sent.as_str().unwrap().chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => plain.extend(chars.next()),
+            '[' => {}
+            // 明示リンクの `](行き先)` は表示に出ない
+            ']' => {
+                while let Some(c) = chars.next() {
+                    match c {
+                        '\\' => {
+                            chars.next();
+                        }
+                        ')' => break,
+                        _ => {}
+                    }
+                }
+            }
+            _ => plain.push(c),
+        }
+    }
+    let mut rendered = String::new();
+    let mut rest = plain.as_str();
+    while let Some(start) = rest.find("https://") {
+        let end = rest[start..]
+            .find(|c: char| c.is_whitespace() || c == '`')
+            .map_or(rest.len(), |n| start + n);
+        let url = &rest[start..end];
+        rendered.push_str(&rest[..start]);
+        rendered.push_str(&format!(
+            r#"<a href="https://prod.outgoing.prod.webservices.mozgcp.net/v1/{}/{}" rel="nofollow">{url}</a>"#,
+            "0".repeat(64),
+            url.replace('%', "%25").replace(':', "%3A"),
+        ));
+        rest = &rest[end..];
+    }
+    rendered.push_str(rest);
+    json!(rendered)
+}
+
 /// 偽 AMO の標準の振る舞い。`inject` が Some を返した要求は、状態を変えずにその返事にする
 fn amo_handler(
     shared: Shared,
@@ -321,7 +364,11 @@ fn amo_handler(
                                 current = json!({});
                             }
                             for (locale, text) in value.as_object().unwrap() {
-                                current[locale] = text.clone();
+                                current[locale] = if key == "description" {
+                                    amo_rendered(text)
+                                } else {
+                                    text.clone()
+                                };
                             }
                             s.addon[&key] = current;
                         }
@@ -336,7 +383,7 @@ fn amo_handler(
                     current = json!({});
                 }
                 for (locale, text) in body["privacy_policy"].as_object().unwrap() {
-                    current[locale] = text.clone();
+                    current[locale] = amo_rendered(text);
                 }
                 s.policy["privacy_policy"] = current;
                 ok(s.policy.clone())
@@ -903,8 +950,43 @@ mod push_success {
         assert!(writes[0].path.ends_with("/eula_policy/"));
         assert_eq!(
             writes[0].json_body()["privacy_policy"]["en-US"],
-            "We collect nothing."
+            "We collect nothing\\."
         );
+    }
+
+    #[test]
+    fn 記号とurlを含む本文はエスケープして送り読み戻して一致する() {
+        let shared = store(base_addon());
+        let fake = Fake::start(amo_handler(shared.clone(), no_inject));
+        let dir = work_dir("amo-flow-push-markdown");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("store.md"),
+            "# name\nNew Name\n# body\n- <a> & *b* https://example.com/p?x=1\n`https://example.com/`\n# end\n",
+        )
+        .unwrap();
+        let section = |start: &str, end: &str| json!({ "file": "store.md", "sectionStart": start, "sectionEnd": end });
+        let config = json!({ "amoAddons": [{
+            "addon": ADDON,
+            "locales": { "en-US": {
+                "name": section("^# name$", "^# body$"),
+                "description": section("^# body$", "^# end$")
+            } }
+        }] });
+        let run = |rest: &[&str]| amo("amo-flow-push-markdown", &fake, &config, rest);
+
+        let r = run(&["push", "--item", ADDON, "--yes"]);
+
+        assert_eq!(r.code, 0, "{}", r.err);
+        let body = fake.writes()[0].json_body();
+        assert_eq!(body["name"]["en-US"], "New Name");
+        assert_eq!(
+            body["description"]["en-US"],
+            "\\- &lt;a\\&gt; &amp; \\*b\\* https://example\\.com/p?x=1\n\
+             \\`[https://example\\.com/](https://example.com/)\\`"
+        );
+        let r = run(&["diff"]);
+        assert_eq!(r.code, 0, "{}", r.out);
     }
 }
 

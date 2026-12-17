@@ -358,7 +358,7 @@ pub(crate) mod fixtures {
     pub fn policy_json() -> Value {
         json!({
             "eula": null,
-            "privacy_policy": { "en-US": "<p>We collect nothing.</p>", "ja": "何も集めません。" }
+            "privacy_policy": { "en-US": "We collect nothing.", "ja": "何も集めません。" }
         })
     }
 }
@@ -493,7 +493,7 @@ mod tests {
     fn 規約の応答を正規化する_eulaはnullで空() {
         let p = normalize_policy(&policy_json()).unwrap();
         assert!(p.eula.is_empty());
-        assert_eq!(p.privacy_policy["en-US"], "<p>We collect nothing.</p>");
+        assert_eq!(p.privacy_policy["en-US"], "We collect nothing.");
         assert_eq!(p.privacy_policy["ja"], "何も集めません。");
     }
 

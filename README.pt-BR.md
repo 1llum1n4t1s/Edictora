@@ -347,6 +347,7 @@ Se você usa um gateway MCP (como o Toolport), registre o mesmo comando (stdio, 
 }
 ```
 
+- `name` e `summary` aceitam uma string ou o mesmo objeto `file` / `sectionStart` / `sectionEnd` de `description`. `description` e `privacyPolicy` são tratados como texto simples: os símbolos de Markdown são escapados para aparecer como foram escritos, e as URLs que o AMO transforma em links continuam sendo consideradas iguais.
 - A autenticação usa as variáveis de ambiente `AMO_JWT_ISSUER` e `AMO_JWT_SECRET` (sua chave de API do AMO). O endpoint não pode ser alterado. Se faltarem ou forem inválidas, para com o código de saída 2 antes de qualquer requisição. Um JWT é criado por requisição e nunca é enviado ao baixar imagens.
 - `pull` e `diff` apenas exibem. `diff` termina com 3 se houver diferenças e com 1 se um campo não puder ser comparado (por exemplo, um ícone servido em outro tamanho).
 - `push` exige exatamente um `--item` e `--yes`, sempre lê e compara primeiro, e só grava em extensões públicas e não desativadas (senão, código 4). Ordem: campos, política de privacidade, capturas de tela (criar, reordenar, excluir as restantes) e ícone; depois relê para verificar. **O AMO pode publicar essas gravações imediatamente, sem revisão.**

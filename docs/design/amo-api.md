@@ -24,6 +24,7 @@ Firefox アドオン（addons.mozilla.org = AMO）の掲載情報を、各リポ
 | `amo/snapshot.rs` | `GET addons/addon/<id>/` と `eula_policy/` の応答の解釈 |
 | `amo/expected.rs` | 設定から期待値（正本ファイルの読み出しを含む）を作る |
 | `amo/compare.rs` | 欄・ロケールごとの比較と差分（画像は画素ダイジェスト） |
+| `amo/plain_body.rs` | `description`・`privacy_policy` の平文と AMO の表現の変換 |
 | `amo/gate.rs` | 書き込み可否の許可リスト（種類 `extension`・状態 `public`・`is_disabled` でない） |
 | `amo/patch.rs` | PATCH 本文の組み立て（許可リスト以外のキーは作れない） |
 | `amo/screenshots.rs` | スクリーンショットの作成・並べ替え・削除の計画（純粋関数） |
@@ -44,6 +45,19 @@ Firefox アドオン（addons.mozilla.org = AMO）の掲載情報を、各リポ
 
 できない（設計上どこからも書かない）: `is_disabled`・`slug`・`default_locale`・`requires_payment`・`is_experimental`・`contributions_url`・`developer_comments`、バージョンのアップロード・審査への送信・公開状態の変更。書き込みの欄は `amo/patch.rs` の許可リストだけで、最終の関門が許可リスト以外のキーを拒否する。値が空・null の欄は決して送らない（欄の削除になるため）。
 
+## 正本の指定
+
+`description`・`privacyPolicy` は `{ "file", "sectionStart", "sectionEnd" }`（`items[]` の説明と同じ取り出し方）。`name`・`summary` は文字列か同じ形で書ける。ファイルから取り出した値にも、空の拒否と文字数の上限（`name` 50・`summary` 250）が同じように効き、通信の前に終了コード 2 になる（検査は中身を読む `amo/expected.rs`）。
+
+## `description`・`privacy_policy` の Markdown
+
+AMO はこの 2 欄を Markdown として解釈し、読み出しでは URL を `<a href="https://prod.outgoing.prod.webservices.mozgcp.net/v1/<64 桁の 16 進>/https%3A//…" rel="nofollow">URL</a>` にして返す。正本は平文なので、`amo/plain_body.rs` で変換する（`vava` の `update-amo-listing.mjs` の `encodePlainBody` と `amo-verification.mjs` の `readAmoPlainBody` の移植。ほかの欄には使わない）。
+
+- 送信: 改行を `\n` に寄せて trim した値の、Markdown の記号に `\` を付け、`&` `<` `>` を実体参照にする。backtick で囲んだ URL だけは明示リンク `[URL](URL)` にする（自動リンクが直後の文字まで URL に取り込むのを防ぐ）。
+- 比較: 読み出し値の文字参照を 1 回だけ復号し、許す HTML は `<a>`（属性は `href` と `rel="nofollow"` だけ。行き先は表示の文字列そのものか、AMO の中継経由で同じもの）だけにして平文へ戻してから、正本と比べる。戻せないものは一致にせず差分にする（差分の現在値は、戻せれば平文、戻せなければ返ったまま）。
+- `pull` の表示は、AMO が返したまま。
+- JS の `new URL()` は crate なしで WHATWG の規則を書き写しているが、IDNA の検査（`xn--` の中身など）はしない。影響するのは backtick 内の URL を明示リンクにするかと、リンクの行き先を URL として認めるかだけ。
+
 ## 書き込みの安全策と終了コード
 
 書き込みは審査なしで即公開されうるため、`--item` 1 件と `--yes` を必須とし、許可リスト外は終了コード 4、書いた後に読み直して不一致・結果不明なら 6。手順の順序と終了コードの一覧は [AMO の書き込みの安全策](../agents/amo-write-safety.md)。
@@ -59,6 +73,8 @@ AMO は `icon_url` と `icons`（幅ごとの URL）を返す。正本の幅と�
 ## 未確認（実際の AMO API では確かめていない）
 
 テストは 127.0.0.1 の偽サーバーのみ。[既知の制約](../agents/known-issues.md)にも記録している。
+
+- `description`・`privacy_policy` をエスケープして書いた後の読み直しが、実 API でも一致するか（読み出しの形は `diff` の実データで確かめたが、このツールからの書き込みは未実施）
 
 - プレビューの `DELETE` が実 API で通るか
 - 画像の取得先のホスト規則（`addons.mozilla.org` と `*.cdn.mozilla.net`）と、URL の `?modified=` クエリの扱い

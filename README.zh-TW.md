@@ -347,6 +347,7 @@ args = ["mcp"]
 }
 ```
 
+- `name` 與 `summary` 可以寫字串，也可以寫與 `description` 相同的 `file` / `sectionStart` / `sectionEnd` 物件。`description` 與 `privacyPolicy` 視為純文字：Markdown 符號會跳脫後送出，因此照原樣顯示；被 AMO 轉成連結的 URL 仍判定為一致。
 - 驗證使用環境變數 `AMO_JWT_ISSUER` 與 `AMO_JWT_SECRET`（AMO 的 API 金鑰）。端點無法變更。缺少或無效時，會在送出任何要求之前以結束代碼 2 停止。JWT 每個要求產生一次，取得圖片時不會附帶。
 - `pull` 與 `diff` 只顯示。`diff` 有差異時結束代碼為 3，有無法比較的欄位（例如以其他尺寸提供的圖示）時為 1。
 - `push` 必須恰好指定 1 個 `--item` 並加上 `--yes`，一律先讀取並比較，且只寫入已公開且未被停用的擴充功能（否則結束代碼 4）。順序：各欄位 → 隱私權政策 → 螢幕截圖（建立 → 排序 → 刪除多餘的）→ 圖示，寫入後重新讀取確認。**寫入 AMO 可能不經審核而立即公開。**

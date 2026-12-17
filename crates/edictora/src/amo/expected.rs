@@ -6,11 +6,16 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::config::amo::{AmoAddonConfig, AmoCaption, AmoLocaleConfig};
+use crate::config::amo::{
+    AmoAddonConfig, AmoCaption, AmoLocaleConfig, AmoText, MAX_NAME_CHARS, MAX_SUMMARY_CHARS,
+    check_text,
+};
 use crate::config::section;
 use crate::error::{Error, Result};
 use crate::images::{fetch::MAX_IMAGE_BYTES, parse_png_header, png};
 use crate::{tr, trs};
+
+use super::plain_body::normalize_body;
 
 /// ロケール 1 件の期待値（書いた欄だけ Some。値は空でない）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,8 +111,9 @@ fn expected_locale(config: &AmoLocaleConfig, place: &str) -> Result<ExpectedLoca
             return Ok(None);
         };
         let text = section::extract_source(source)?;
-        // 取り出した結果が空なら、欄を空にする設定と同じ誤り（API へ null を送らない）
-        if text.trim().is_empty() {
+        // 取り出した結果が空なら、欄を空にする設定と同じ誤り（API へ null を送らない）。
+        // 空かどうかは、送るときと同じ正規化（JS の trim 相当）で見る
+        if normalize_body(&text).is_empty() {
             return Err(Error::Config(tr!(
                 "amo.config_value_must_not_be_empty",
                 place = here,
@@ -116,10 +122,20 @@ fn expected_locale(config: &AmoLocaleConfig, place: &str) -> Result<ExpectedLoca
         }
         Ok(Some(text))
     };
+    // `name`・`summary` は、ファイル由来でも文字列の指定と同じ検査（空・文字数）を通す
+    let short = |value: &Option<AmoText>, key: &str, max: usize| -> Result<Option<String>> {
+        match value {
+            None => Ok(None),
+            Some(AmoText::Literal(text)) => Ok(Some(text.clone())),
+            Some(AmoText::Source(source)) => {
+                check_text(&section::extract_source(source)?, key, &here, Some(max)).map(Some)
+            }
+        }
+    };
     Ok(ExpectedLocale {
         code: config.code.clone(),
-        name: config.name.clone(),
-        summary: config.summary.clone(),
+        name: short(&config.name, "name", MAX_NAME_CHARS)?,
+        summary: short(&config.summary, "summary", MAX_SUMMARY_CHARS)?,
         description: text(&config.description, "description")?,
         homepage: config.homepage.clone(),
         support_url: config.support_url.clone(),

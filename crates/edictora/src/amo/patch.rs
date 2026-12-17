@@ -7,6 +7,7 @@
 //! - 送るのは、比較で差分になった欄だけ（`Comparison` の差分から作る）。ロケールは送る値のあるものだけをキーにし、
 //!   送らないロケールには触れない（削除しない）。
 //! - 値は設定の期待値（空でない文字列）だけ。**null は決して送らない**（欄の削除になるため）。空の値は [`PatchError::BlankValue`]。
+//!   `description`・`privacy_policy` は AMO に Markdown として整形させないようエスケープして送る（[`super::plain_body`]）。
 //! - 書式: `name`・`summary`・`description`・`homepage`・`support_url`・`support_email` は `{ロケール: 文字列}`、
 //!   `categories`・`tags` は文字列の配列。`privacy_policy` は別のエンドポイントの本文（[`build_privacy_policy_body`]）。
 //! - スクリーンショット・アイコンは PATCH では送らない（別のエンドポイントで扱う）。
@@ -15,6 +16,7 @@ use serde_json::{Map, Value};
 
 use super::compare::{AmoField, Comparison, Target, expected_field};
 use super::expected::ExpectedAddon;
+use super::plain_body::{encode_plain_body, normalize_body};
 
 /// PATCH 本文のキーの許可リスト（`privacy_policy` は別のエンドポイントなので含めない）
 pub const PATCH_ALLOWED_KEYS: [&str; 8] = [
@@ -112,7 +114,8 @@ pub fn build_privacy_policy_body(
     Ok(body)
 }
 
-/// 差分になったロケールの、期待値の文字列（`{ロケール: 値}`。設定に書いた順）
+/// 差分になったロケールの、送る文字列（`{ロケール: 値}`。設定に書いた順）。Markdown の欄は、比較と同じ
+/// 正規化をした期待値をエスケープし、それ以外は期待値のまま
 fn changed_locales(
     expected: &ExpectedAddon,
     comparison: &Comparison,
@@ -124,7 +127,12 @@ fn changed_locales(
             matches!(&d.target, Target::Field { locale: l, field: f } if *f == field && *l == locale.code)
         });
         if changed && let Some(value) = expected_field(locale, field) {
-            out.insert(locale.code.clone(), Value::String(value.to_string()));
+            let sent = if field.is_markdown() {
+                encode_plain_body(&normalize_body(value))
+            } else {
+                value.to_string()
+            };
+            out.insert(locale.code.clone(), Value::String(sent));
         }
     }
     out
@@ -233,6 +241,31 @@ mod tests {
                 "homepage": { "ja": "https://example.com/ja" },
                 "support_email": { "en-US": "en@example.com" }
             })
+        );
+    }
+
+    #[test]
+    fn markdownの欄だけをエスケープして送る() {
+        let mut en = locale("en-US");
+        en.name = Some("a_b (c)".into());
+        en.description = Some("\u{feff}a_b (c)\r\nd\n".into());
+        en.privacy_policy = Some("1. e".into());
+        let a = addon(vec![en]);
+        let c = comparison(vec![
+            diff("en-US", AmoField::Name),
+            diff("en-US", AmoField::Description),
+            diff("en-US", AmoField::PrivacyPolicy),
+        ]);
+        assert_eq!(
+            build_patch_body(&a, &c).unwrap().json,
+            json!({
+                "name": { "en-US": "a_b (c)" },
+                "description": { "en-US": "a\\_b \\(c\\)\nd" }
+            })
+        );
+        assert_eq!(
+            build_privacy_policy_body(&a, &c).unwrap().json,
+            json!({ "privacy_policy": { "en-US": "1\\. e" } })
         );
     }
 
@@ -436,7 +469,7 @@ mod tests {
         let body = build_privacy_policy_body(&a, &c).unwrap();
         assert_eq!(
             body.json,
-            json!({ "privacy_policy": { "ja": "policy-ja" } })
+            json!({ "privacy_policy": { "ja": "policy\\-ja" } })
         );
         assert!(
             build_privacy_policy_body(&a, &Comparison::default())

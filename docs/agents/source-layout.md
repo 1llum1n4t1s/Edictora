@@ -19,7 +19,7 @@ crates/edictora/
 │  ├─ net/winhttp.rs  … WinHTTP の FFI（GET・DELETE と、メモリ上の本文を 1 回で送る POST・PATCH、multipart/form-data の組み立て。応答はメモリかファイルへ受ける）。自動更新・画像の原本の取得・CWS API・AMO API が使う
 │  ├─ cws_api/        … Chrome Web Store API v2（`edictora api`。Chrome は使わない）: endpoints.rs（接続先）/ auth.rs（環境変数とトークン）/ query.rs / outcome.rs（upload の判定・status の要約）/ redact.rs（伏せ字）/ actions.rs（action ごとの手順）/ mod.rs（`CwsClient`・`CwsApiSetup`）
 │  ├─ amo_api/        … AMO API v5（`edictora amo`。Chrome は使わない）: endpoints.rs（接続先・画像の取得先）/ auth.rs（環境変数）/ jwt.rs / client.rs（`AmoClient`）/ mod.rs（`AmoApiSetup`）
-│  ├─ amo/            … Firefox アドオンの掲載情報の手順: snapshot.rs（API 応答の解釈）/ expected.rs（設定から期待値）/ compare.rs / gate.rs（書き込み可否）/ patch.rs（PATCH 本文）/ screenshots.rs（作成・削除の計画）/ services.rs（pull・diff・push）
+│  ├─ amo/            … Firefox アドオンの掲載情報の手順: snapshot.rs（API 応答の解釈）/ expected.rs（設定から期待値）/ compare.rs / plain_body.rs（Markdown の欄の平文との変換）/ gate.rs（書き込み可否）/ patch.rs（PATCH 本文）/ screenshots.rs（作成・削除の計画）/ services.rs（pull・diff・push）
 │  ├─ update/         … 自動更新: locate.rs / manifest.rs（sq.version）/ feed.rs / version.rs（SemVer）/ source.rs（配信元）
 │  │                    download.rs（ダウンロードと検証）/ hash.rs（CNG）/ lock.rs / apply.rs（Update.exe の起動）
 │  ├─ install/        … Velopack のフック（hooks.rs）と HKCU の Run・PATH（registry.rs）/ Claude Code・Codex への MCP 自動登録・解除（connect.rs）

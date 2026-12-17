@@ -84,6 +84,7 @@ Exit codes: 0 success, 1 error, 2 invalid arguments/config or missing `CWS_*` / 
 }
 ```
 
+- `name` and `summary` take a string or the same `file` / `sectionStart` / `sectionEnd` object as `description`. `description` and `privacyPolicy` are plain text: Markdown symbols are escaped so they appear as written, and URLs that AMO turns into links still compare as equal.
 - Auth: `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` (your AMO API key) from the environment; the endpoint can't be changed. Missing or invalid values stop with exit code 2 before any request. A JWT is made per request and is never sent when fetching images.
 - `pull` and `diff` only display. `diff` exits 3 on differences, 1 if a field can't be compared (for example an icon served at another size).
 - `push` needs exactly one `--item` and `--yes`, always reads and compares first, and writes only extensions that are public and not disabled (otherwise exit code 4). Order: fields, privacy policy, screenshots (create, reorder, delete the rest), icon. It reads back and verifies afterwards. **AMO may publish these writes immediately, without a review.**
