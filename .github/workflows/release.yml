@@ -6,7 +6,7 @@ name: Release
 #   (scripts/release-local.ps1 の $Bucket / $BaseUrl)。クライアントは releases.win.json を読んで自動更新する。
 # - ビルド: cargo build --release --locked。toolchain は rust-toolchain.toml に従う (ランナー同梱の rustup で導入)。
 #   page-scripts/dist の JS はコミット済みで include_str! で埋め込むため、Bun は要らない。
-# - パッケージ: Velopack CLI (vpk) 1.2.161 の vpk pack。full nupkg・Setup.exe・Portable.zip・フィードを作る。
+# - パッケージ: Velopack CLI (vpk、NuGet の最新安定版) の vpk pack。full nupkg・Setup.exe・Portable.zip・フィードを作る。
 # - 署名: Sigilune (https://github.com/1llum1n4t1s/Sigilune) が Certum SimplySign のクラウド鍵で行う。
 #   本人の PC や SimplySign Desktop は不要。
 # - 起動: main のコミットに付けた軽量タグ v<x.y.z> の push (/vava が版を上げた main へタグを付けて push すると始まる)。
@@ -77,7 +77,7 @@ jobs:
     timeout-minutes: 60
     environment: release
     env:
-      # vpk 1.2.161 は .NET 9 ランタイム向け。ランナーに無い場合でも新しい版のランタイムで動かす
+      # vpk は .NET 9 ランタイム向け。ランナーに無い場合でも新しい版のランタイムで動かす
       # (無いと vpk が起動できず、release-local.ps1 の版確認で止まる。Skilvella と同じ)。
       DOTNET_ROLL_FORWARD: Major
     defaults:
@@ -98,15 +98,7 @@ jobs:
           rustup show active-toolchain
           rustc -vV
 
-      - name: Velopack CLI を導入 (vpk 1.2.161)
-        # release-local.ps1 が要求する固定版。版を変えるときはスクリプトの $VpkVersion と合わせる。
-        run: |
-          dotnet tool install --global vpk --version 1.2.161
-          if ($LASTEXITCODE -ne 0) { throw "vpk のインストールが失敗しました (exit $LASTEXITCODE)" }
-          # 起動できることをここで確かめる (失敗時は vpk 自身のエラーをログに残す)。
-          # 色付け用のエスケープシーケンスを取り除いてから版を照合する。
-          $help = (vpk --help 2>&1 | Out-String) -replace "`e\[[0-9;]*m", ''
-          if ($help -notmatch '\bVelopack CLI 1\.2\.161\b') { Write-Host $help; throw 'vpk 1.2.161 を起動できません' }
+      # Velopack CLI (vpk) は release-local.ps1 が NuGet の最新安定版を解決して導入・照合する (workflow 側では入れない)。
 
       - name: Sigilune を導入
         uses: 1llum1n4t1s/Sigilune@v1

@@ -2,6 +2,8 @@
 
 [配布と自動更新](distribution-update.md)の補足。約束は vendored の Velopack 1.2.161 Rust SDK（Petarin の `desktop/src-tauri/vendor/velopack-1.2.161`）に合わせる。
 
+リリースの vpk CLI は NuGet の最新安定版を `scripts/release-local.ps1` が解決して使う。SDK と CLI の版が食い違うと nupkg・更新形式の互換が崩れる恐れがあるため、スクリプトの `$VelopackSdkVersion`（この約束の版）が解決した最新安定版と一致しなければリリースを停止する。最新安定版が上がったら、SDK 側の差分（下の「SDK に合わせる点」と出典）を確かめ直して約束と `$VelopackSdkVersion` を更新してから再実行する。
+
 ## SDK に合わせる点
 
 - インストールの判定（`locator.rs`）: exe の親か、パスの最後の `\current\` より前に `Update.exe` があればそこが根。`<根>\Update.exe` と `<根>\current\sq.version` が無ければ「インストールされていない」。現在の版・id・チャンネル・mainExe は `sq.version`（nuspec XML）から読む。チャンネルが空なら `win`。

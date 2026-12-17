@@ -21,8 +21,8 @@
 # 前提:
 #   - Sigilune を使えること (scripts/Sigilune.Common.ps1 参照)。
 #     ローカルは `sigilune setup` で Certum アカウントを登録済み、CI は SIGILUNE_EMAIL / SIGILUNE_TOTP_URI を渡す
-#   - Velopack CLI (vpk) 1.2.161 を dotnet tool として使えること。ローカルで版が違えば本スクリプトが入れ替える
-#     (CI は workflow 側で同じ版を導入する)
+#   - Velopack CLI (vpk) を dotnet tool として使えること。NuGet の最新安定版を解決し、版が違えば本スクリプトが
+#     uninstall してから入れ替える (CI も同じ。workflow 側では導入しない)
 #   - Cargo.toml の [workspace.package] version が配布したいバージョンになっていること (更新は /vava のときだけ)
 #   - rust-toolchain.toml の toolchain (rustup が自動で使う) と MSVC リンカーが使えること
 #   - 環境変数 CLOUDFLARE_API_TOKEN (CI)、なければ D:\Dev\Secret\secrets.json の cloudflare.api_token (ローカル)
@@ -124,8 +124,18 @@ $AccountId = '10901bfadbf1005164774a7350082985'
 $SecretsPath = 'D:\Dev\Secret\secrets.json'
 # 署名者の CN。証明書の年次更新で thumbprint が変わっても同じ値で照合できる。
 $CertSubjectName = 'Open Source Developer Yuichiro Shinozaki'
-# 他アプリ (Skilvella など) と揃えた Velopack CLI の版。変えるときは release.yml の導入版も合わせる。
-$VpkVersion = '1.2.161'
+# Velopack (vpk) は常に最新安定版を使う: NuGet から実行時に最新 (プレリリース除く) を解決して pin する。
+$VpkVersion = (Invoke-RestMethod 'https://api.nuget.org/v3-flatcontainer/vpk/index.json' -TimeoutSec 30).versions |
+    Where-Object { $_ -notmatch '-' } | Select-Object -Last 1
+if (-not $VpkVersion) { throw 'vpk の最新安定版バージョンの取得に失敗しました (NuGet API)' }
+Write-Host "vpk 最新安定版: $VpkVersion"
+# Edictora の更新・インストールの約束 (docs/design/velopack-sdk-contract.md) が合わせている Velopack SDK の版
+# (Petarin の vendored SDK)。SDK と CLI の版が食い違うと nupkg・更新形式の互換が崩れる恐れがあるため、
+# 最新安定版の vpk と一致しなければリリースを停止する。SDK 側の約束を確かめ直してからこの値を上げる。
+$VelopackSdkVersion = '1.2.161'
+if ($VelopackSdkVersion -ne $VpkVersion) {
+    throw "Velopack SDK の約束 ($VelopackSdkVersion) と vpk 最新安定版 ($VpkVersion) の版が一致しません。Velopack SDK (Petarin の vendored SDK) と docs/design/velopack-sdk-contract.md を最新安定版へ更新してから再実行してください。"
+}
 # Velopack の識別子。packId はインストール先 (%LOCALAPPDATA%\Edictora) と更新フィードの名前を決めるため、
 # 一度配布したら変えない (変えると既存の利用者が自動更新を受け取れなくなる)。
 # アプリのデータはインストール先と分けて %LOCALAPPDATA%\Edictora.Data に置く (Rust 側の app_paths.rs)。
@@ -316,19 +326,16 @@ foreach ($document in $BundledDocuments) {
     }
 }
 
-# vpk を固定版で用意する。ローカルで版が違えば入れ替え、最後に起動できて版が合うことを --help の表示で確かめる。
-# CI は workflow 側で同じ版を導入済みなので、ここでは入れ替えない (照合だけが通る)。
+# vpk を最新安定版で用意する。版が違えば uninstall してから入れ直し、最後に起動できて版が合うことを --help の表示で確かめる。
 $installedVpk = dotnet tool list --global |
     Select-String -Pattern '^vpk\s+' |
     ForEach-Object { ($_.Line -split '\s+')[1] } |
     Select-Object -First 1
 if ($installedVpk -ne $VpkVersion) {
     if ($installedVpk) {
-        Invoke-Native 'vpk の更新' { dotnet tool update --global vpk --version $VpkVersion }
+        dotnet tool uninstall --global vpk 2>$null | Out-Null
     }
-    else {
-        Invoke-Native 'vpk のインストール' { dotnet tool install --global vpk --version $VpkVersion }
-    }
+    Invoke-Native 'vpk のインストール' { dotnet tool install --global vpk --version $VpkVersion }
 }
 # GitHub Actions では vpk が色付け用のエスケープシーケンスを出し、`\b` の照合が外れるため取り除いてから比べる。
 $vpkHelp = (vpk --help 2>&1 | Out-String) -replace "`e\[[0-9;]*m", ''

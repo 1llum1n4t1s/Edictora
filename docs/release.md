@@ -9,7 +9,7 @@ EdictoraのWindows配布物は、Rust版CLI `edictora.exe` と自動更新用の
 | R2 bucket | `edictora-updates`（`release-local.ps1` の `$Bucket`） |
 | 公開URL | `https://edictora.kagayoi.com`（`release-local.ps1` の `$BaseUrl`。zone は `kagayoi.com`） |
 | 対象 | `win-x64`（`x86_64-pc-windows-msvc`） |
-| Velopack | vpk `1.2.161`、packId `Edictora`、channel `win`、mainExe `edictora.exe`、packAuthors `Kagayoi`、ショートカットなし（`--shortcuts None`） |
+| Velopack | vpk はNuGetの最新安定版を解決（SDKの版 `1.2.161`〔`$VelopackSdkVersion`〕と一致しなければ停止）、packId `Edictora`、channel `win`、mainExe `edictora.exe`、packAuthors `Kagayoi`、ショートカットなし（`--shortcuts None`） |
 | 自動更新の本体 | `Edictora-<VERSION>-full.nupkg`（不変。`immutable` で配信） |
 | インストーラー | `Edictora-win-Setup.exe`（固定名。毎回キャッシュをpurge）、`Edictora-<VERSION>-win-Setup.exe`（版付き、不変） |
 | Portable | `Edictora-win-Portable.zip`（固定名。毎回キャッシュをpurge）、`Edictora-<VERSION>-win-Portable.zip`（版付き、不変） |
@@ -40,7 +40,7 @@ gh workflow run release.yml --repo 1llum1n4t1s/Edictora --ref v<version>
 # 公開せずに確認: -f skip_upload=true / 古い版の削除も行う: -f cleanup=true
 ```
 
-ローカルでも同じスクリプトを実行できます。前提は、Sigiluneを `sigilune setup` で登録済みであることと、`rust-toolchain.toml` の toolchain と MSVC リンカー（Visual Studio C++ Build Tools）、`dotnet`（vpk を dotnet tool として使うため）が使えることです。ローカルの vpk の版が違えば、スクリプトが 1.2.161 に入れ替えます。公開せず、ビルド・パッケージ作成・署名だけを確認する場合:
+ローカルでも同じスクリプトを実行できます。前提は、Sigiluneを `sigilune setup` で登録済みであることと、`rust-toolchain.toml` の toolchain と MSVC リンカー（Visual Studio C++ Build Tools）、`dotnet`（vpk を dotnet tool として使うため）が使えることです。スクリプトは vpk の最新安定版（プレリリースを除く）を NuGet から解決し、ローカルの版が違えば uninstall してから入れ替えます（CI も同じで、workflow では導入しません）。解決した版が Velopack SDK の約束の版（`$VelopackSdkVersion`、1.2.161）と違う場合は、SDK と `docs/design/velopack-sdk-contract.md` を最新安定版に合わせて確かめ直すまで停止します。公開せず、ビルド・パッケージ作成・署名だけを確認する場合:
 
 ```powershell
 $sigilune = if ($env:SIGILUNE_EXE) { $env:SIGILUNE_EXE } else { Join-Path $env:USERPROFILE '.local\Sigilune\bin\sigilune.exe' }
@@ -53,7 +53,7 @@ if ($LASTEXITCODE -eq 0) { pwsh -NoProfile -File scripts/release-local.ps1 -Skip
 スクリプトは次の順序を守ります。
 
 1. 配布先の設定を確認（空に戻した場合、配信を伴う実行は何も作らず・何も送らずに止まる）
-2. `cargo metadata` で版と、bin `edictora` / `edictora-updater` を持つcrateを確認（どちらかが無ければ止まる）。`rustc` の host が `x86_64-pc-windows-msvc` であること、同梱文書の有無、vpk 1.2.161 を確認
+2. `cargo metadata` で版と、bin `edictora` / `edictora-updater` を持つcrateを確認（どちらかが無ければ止まる）。`rustc` の host が `x86_64-pc-windows-msvc` であること、同梱文書の有無、vpk の最新安定版の解決と SDK の版との一致、導入を確認
 3. Sigilune のクラウドログイン、R2 bucket の取得、zone の検索、配信ドメインの DNS 解決をプリフライト確認（API トークンで bucket と zone の取得が通ることまでで、アップロードやキャッシュ purge の権限そのものは確かめない）
 4. `local-release/` を作り直し、`cargo build --release --locked` で両方のexeをビルドして `local-release/payload-win-x64/` に文書と一緒に集める
 5. `vpk pack` でパッケージを作る。署名は `--signTemplate`（`sigilune sign --replace {{file}}`）で1ファイルずつ行い、vpk の一時物は `local-release/temp/` に閉じる（`--signParallel 1` も付けるが、単一ファイル用テンプレートでは vpk が無視し、もともと1ファイルずつ呼ぶ）
