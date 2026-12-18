@@ -473,7 +473,8 @@ fn assert_clean(label: &str, out: &str, err: &str) {
         ] {
             assert!(
                 !text.contains(secret),
-                "{label}: {name}に {secret_name} が出ている:\n{text}"
+                // 本文は秘密の値を含みうるので、失敗メッセージには出さない
+                "{label}: {name}に {secret_name} が出ている"
             );
         }
     }
