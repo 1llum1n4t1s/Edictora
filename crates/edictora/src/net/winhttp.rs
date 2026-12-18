@@ -3,7 +3,7 @@
 //! 自動更新のフィード取得・パッケージのダウンロード（`update`）、掲載画像の原本の取得（`images::fetch`）、
 //! Chrome Web Store API（`cws_api`）・Firefox アドオン（AMO）の API（`amo_api`）が使う。要求は GET・DELETE（本文なし）と、
 //! メモリ上の本文を 1 回で送る POST・PATCH だけ（ストリーミング・分割送信・PUT などは持たない）。
-//! multipart/form-data の本文は [`build_multipart`] でメモリ上に組み立て、POST の本文として 1 回で送る。守る性質:
+//! multipart/form-data の本文は [`build_multipart`] でメモリ上に組み立て、POST（AMO ではアイコンの PATCH も）の本文として 1 回で送る。守る性質:
 //! - 平文（http）は 127.0.0.1 だけに限る（テスト用の偽サーバー向け）。本番の接続先は各利用側の固定値。
 //! - リダイレクトは無効にする（Authorization などのヘッダーを別のホストへ運ばない・配信元を勝手に変えない）。
 //!   3xx はそのままステータスとして返し、利用側が失敗として扱う。
@@ -172,7 +172,7 @@ pub fn build_multipart(boundary: &str, parts: &[MultipartPart]) -> Result<Multip
     })
 }
 
-/// 要求 1 回分（フィード・パッケージ・画像の取得、API の GET / POST）。
+/// 要求 1 回分（フィード・パッケージ・画像の取得、API の GET / POST / PATCH / DELETE）。
 /// ヘッダーと本文に秘密を含みうるので Debug は導出しない
 pub struct HttpRequest {
     /// 要求の種類

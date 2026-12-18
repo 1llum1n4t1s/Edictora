@@ -50,7 +50,8 @@ pub mod exit_codes {
     pub const DIFFERENCES: i32 = 3;
     pub const BLOCKED: i32 = 4;
     pub const LOGIN_REQUIRED: i32 = 5;
-    /// 結果不明・一部だけ反映されたかもしれない（`api` の書き込み。再実行の前に `api status` で確かめる）
+    /// 結果不明・一部だけ反映されたかもしれない（`api` の書き込みは再実行の前に `api status` で、
+    /// `amo push` は `amo diff` で確かめる）
     pub const OUTCOME_UNKNOWN: i32 = 6;
     pub const CANCELLED: i32 = 130;
 }
@@ -178,6 +179,31 @@ impl<'a> CliApp<'a> {
         let _ = w.flush();
     }
 
+    /// 実行中の印（共有ロック）を取る。更新の適用側に、これから動くコマンドがあることを知らせる
+    /// （`run`・`api`・`amo` が共有する）。
+    ///
+    /// - 更新の適用中（排他で持たれている）なら、メッセージを出して `Err(終了コード 1)`。呼び出し側はそのまま返す。
+    /// - ロックファイル自体を開けない（フォルダーを作れないなど）ときは、使えなくしないようログに残して `Ok(None)`
+    ///   （インストールされていない実行でも無害）。
+    ///
+    /// 戻した `LockFile` は、コマンドの終わりまで呼び出し側が持つ（drop で解放）
+    fn acquire_running_lock(&self) -> std::result::Result<Option<LockFile>, i32> {
+        match LockFile::try_acquire_shared(&self.paths.running_lock_path()) {
+            Ok(lock) => Ok(Some(lock)),
+            Err(e) if is_held_by_another(&e) => {
+                self.errln(trs!("cli.error_an_edictora_update_is_being_applied"));
+                Err(exit_codes::FAILURE)
+            }
+            Err(e) => {
+                log(
+                    &format!("実行中を知らせるロックファイルを開けませんでした（続行します）: {e}"),
+                    LogLevel::Warning,
+                );
+                Ok(None)
+            }
+        }
+    }
+
     /// 進捗は標準エラーへ（publisherId は伏せる）
     fn progress(&self) -> impl Fn(&str) + '_ {
         move |m: &str| self.errln(&redact(m))
@@ -253,19 +279,9 @@ impl<'a> CliApp<'a> {
         // ブラウザ操作の間だけ共有ロックを持つ（CLI 同士は同時に動ける）。更新の適用中（排他で持たれている）
         // なら Chrome を開かずに止める。ロックファイル自体を開けない（フォルダーを作れないなど）ときは
         // 使えなくしないよう、ログに残して続ける（インストールされていない実行でも無害）
-        let _running = match LockFile::try_acquire_shared(&self.paths.running_lock_path()) {
-            Ok(lock) => Some(lock),
-            Err(e) if is_held_by_another(&e) => {
-                self.errln(trs!("cli.error_an_edictora_update_is_being_applied"));
-                return exit_codes::FAILURE;
-            }
-            Err(e) => {
-                log(
-                    &format!("実行中を知らせるロックファイルを開けませんでした（続行します）: {e}"),
-                    LogLevel::Warning,
-                );
-                None
-            }
+        let _running = match self.acquire_running_lock() {
+            Ok(lock) => lock,
+            Err(code) => return code,
         };
 
         // ── プロファイルのロック（同じプロファイルで 2 つの edictora が同じ Chrome・作業タブを操作しないように）──

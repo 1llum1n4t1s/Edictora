@@ -22,13 +22,13 @@
 //! それ以外は http(s) の絶対 URL だけ（2,048 文字以内）。
 
 use std::collections::HashSet;
-use std::fmt;
 use std::path::Path;
 
 use serde::Deserialize;
-use serde::de::{MapAccess, Visitor};
 
-use crate::config::{TextSource, TextSourceDto, check_http_url, resolve_under, section};
+use crate::config::{
+    TextSource, TextSourceDto, check_http_url, deserialize_ordered, resolve_under, section,
+};
 use crate::error::{Error, Result};
 use crate::privacy::DataKind;
 use crate::util::{format_n0, is_blank, utf16_len};
@@ -100,24 +100,10 @@ impl<'de> Deserialize<'de> for OrderedPermissions {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> std::result::Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = OrderedPermissions;
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str(trs!("config.privacy_an_object_keyed_by_permission_name"))
-            }
-            fn visit_map<A: MapAccess<'de>>(
-                self,
-                mut map: A,
-            ) -> std::result::Result<Self::Value, A::Error> {
-                let mut entries = Vec::new();
-                while let Some((k, v)) = map.next_entry::<String, Option<TextSourceDto>>()? {
-                    entries.push((k, v));
-                }
-                Ok(OrderedPermissions(entries))
-            }
-        }
-        deserializer.deserialize_map(V)
+        deserialize_ordered(deserializer, || {
+            trs!("config.privacy_an_object_keyed_by_permission_name")
+        })
+        .map(OrderedPermissions)
     }
 }
 

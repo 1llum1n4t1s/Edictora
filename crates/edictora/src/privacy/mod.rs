@@ -456,7 +456,7 @@ pub fn compare(
             });
             continue;
         };
-        rows.push(compare_field(expected, reading, field, want));
+        rows.push(compare_field(reading, field, want));
     }
 
     // `permissions` を書いたときは、画面にあって設定に無い権限も不整合として出す（読み取った名前だけ。本文は読まない）
@@ -484,12 +484,7 @@ pub fn compare(
     }
 }
 
-fn compare_field(
-    expected: &ExpectedPrivacy,
-    reading: &PrivacyReading,
-    field: PrivacyField,
-    want: String,
-) -> PrivacyRow {
+fn compare_field(reading: &PrivacyReading, field: PrivacyField, want: String) -> PrivacyRow {
     let not_on_dashboard = |field: PrivacyField, want: String| PrivacyRow {
         note: Some(tr!(
             "privacy.the_field_is_not_on_the_dashboard",
@@ -522,7 +517,6 @@ fn compare_field(
         PrivacyField::Certify => reading.certified.map(|c| c.to_string()),
         PrivacyField::PolicyUrl => reading.policy_url.clone(),
     };
-    let _ = expected;
     match current {
         None => not_on_dashboard(field, want),
         Some(c) => {
@@ -540,7 +534,7 @@ fn compare_field(
 
 /// 比較結果 1 行の説明（短い欄は 1 行、長い本文の欄は行単位の差分つき。表示言語に合わせる）
 pub fn describe(row: &PrivacyRow) -> String {
-    use crate::listing::text_diff::{self, DiffKind};
+    use crate::listing::text_diff;
     let label = row.field.display_name();
     match row.status {
         ComparisonStatus::Match => format!("{}\n", tr!("privacy.row_match", label = label)),
@@ -559,21 +553,7 @@ pub fn describe(row: &PrivacyRow) -> String {
             let current = row.current.as_deref().unwrap_or("");
             let mut out = format!("{}\n", tr!("privacy.row_different", label = label));
             if row.field.is_long_text() {
-                let lines = text_diff::compute(current, &row.expected);
-                if lines.iter().all(|l| l.kind == DiffKind::Same) {
-                    // 行単位では同じ（不可視文字・行末の空白などの違い）
-                    match text_diff::first_difference_position(current, &row.expected) {
-                        Some(at) => out.push_str(&tr!(
-                            "cli.lines_are_identical_there_is_an_invisible",
-                            position = at
-                        )),
-                        None => {
-                            out.push_str(trs!("cli.lines_are_identical_there_is_an_invisible_2"))
-                        }
-                    }
-                } else {
-                    out.push_str(&text_diff::format(&lines, 2));
-                }
+                out.push_str(&text_diff::describe_long_text(current, &row.expected));
             } else {
                 out.push_str(&format!("- {current}\n+ {}\n", row.expected));
             }

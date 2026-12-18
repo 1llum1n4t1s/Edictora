@@ -302,8 +302,8 @@ function createApi(): EdictoraApi {
 
   // listboxOption 用。ラベルは所属する一覧の aria-label / aria-labelledby（祖先の文字列は混ぜない）、
   // 枠の大きさは一覧のもの（開いたかの判定に使う）。選ぶ判断は Rust 側（selectors/category.rs のカテゴリの関数）
-  const optionInfo = (el: Element, i: number): ElementInfo => {
-    const lists = [...document.querySelectorAll("[role=listbox]")];
+  // `lists` はページ内の [role=listbox] の一覧（`group` の通し番号の基準。collect が選択肢の集合ごとに 1 回だけ求める）
+  const optionInfo = (el: Element, i: number, lists: Element[]): ElementInfo => {
     const list = el.closest("[role=listbox]");
     const r = (list || el).getBoundingClientRect();
     const parts: string[] = [];
@@ -586,7 +586,12 @@ function createApi(): EdictoraApi {
     collect: (kind) => {
       const els = sources[kind]();
       store[kind] = els;
-      return kind === "fileInput" ? els.map(fileInfo) : kind === "listboxOption" ? els.map(optionInfo) : els.map(info);
+      if (kind === "fileInput") return els.map(fileInfo);
+      if (kind === "listboxOption") {
+        const lists = [...document.querySelectorAll("[role=listbox]")];
+        return els.map((el, i) => optionInfo(el, i, lists));
+      }
+      return els.map(info);
     },
     collectSlot: (kind, slotIndex) => {
       const input = (store.fileInput || [])[slotIndex];

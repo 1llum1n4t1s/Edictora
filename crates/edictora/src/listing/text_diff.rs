@@ -3,6 +3,8 @@
 //! 説明欄は最大 16,000 文字なので行数は多くても数百行。O(n×m) の表で十分速い。
 //! 念のため表が大きすぎるときは、行ごとの対応づけを諦めて「全削除 + 全追加」で返す。
 
+use crate::{tr, trs};
+
 /// 差分 1 行の種類
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffKind {
@@ -116,6 +118,25 @@ pub fn format(lines: &[DiffLine], context: usize) -> String {
         out.push_str("  …\n");
     }
     out
+}
+
+/// 長い本文（説明・プライバシー欄の本文）の差分を、表示用の文字列にする。
+///
+/// 行単位の差分（前後 2 行の文脈つき）を返す。行単位では同じ（不可視文字・行末空白などの違い）ときは、
+/// 差分の行が出せないので「n 文字目に見えない違いがある」という案内にする。
+/// 位置は食い違いがあれば必ずあるが、念のため無ければ位置を出さない文言にする
+pub(crate) fn describe_long_text(current: &str, expected: &str) -> String {
+    let lines = compute(current, expected);
+    if lines.iter().all(|l| l.kind == DiffKind::Same) {
+        return match first_difference_position(current, expected) {
+            Some(at) => tr!(
+                "cli.lines_are_identical_there_is_an_invisible",
+                position = at
+            ),
+            None => trs!("cli.lines_are_identical_there_is_an_invisible_2").to_string(),
+        };
+    }
+    format(&lines, 2)
 }
 
 /// 最初に食い違う文字の位置（0 始まり、UTF-16 単位）。一致していれば -1。

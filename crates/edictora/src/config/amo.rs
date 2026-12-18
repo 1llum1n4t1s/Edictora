@@ -47,7 +47,8 @@ use serde::de::value::MapAccessDeserializer;
 use serde::de::{MapAccess, Visitor};
 
 use super::{
-    TextSource, TextSourceDto, check_http_url, check_locale_entry, expand, resolve_under, section,
+    TextSource, TextSourceDto, check_http_url, check_locale_entry, deserialize_ordered, expand,
+    resolve_under, section,
 };
 use crate::dashboard::urls;
 use crate::error::{Error, Result};
@@ -206,24 +207,10 @@ impl<'de> Deserialize<'de> for OrderedAmoLocales {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> std::result::Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = OrderedAmoLocales;
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str(trs!("config.an_object_keyed_by_locale_code"))
-            }
-            fn visit_map<A: MapAccess<'de>>(
-                self,
-                mut map: A,
-            ) -> std::result::Result<Self::Value, A::Error> {
-                let mut entries = Vec::new();
-                while let Some((k, v)) = map.next_entry::<String, Option<AmoLocaleDto>>()? {
-                    entries.push((k, v));
-                }
-                Ok(OrderedAmoLocales(entries))
-            }
-        }
-        deserializer.deserialize_map(V)
+        deserialize_ordered(deserializer, || {
+            trs!("config.an_object_keyed_by_locale_code")
+        })
+        .map(OrderedAmoLocales)
     }
 }
 
@@ -235,24 +222,10 @@ impl<'de> Deserialize<'de> for OrderedCaptions {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> std::result::Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = OrderedCaptions;
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str(trs!("config.an_object_keyed_by_locale_code"))
-            }
-            fn visit_map<A: MapAccess<'de>>(
-                self,
-                mut map: A,
-            ) -> std::result::Result<Self::Value, A::Error> {
-                let mut entries = Vec::new();
-                while let Some((k, v)) = map.next_entry::<String, Option<String>>()? {
-                    entries.push((k, v));
-                }
-                Ok(OrderedCaptions(entries))
-            }
-        }
-        deserializer.deserialize_map(V)
+        deserialize_ordered(deserializer, || {
+            trs!("config.an_object_keyed_by_locale_code")
+        })
+        .map(OrderedCaptions)
     }
 }
 

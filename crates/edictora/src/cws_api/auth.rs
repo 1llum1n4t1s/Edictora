@@ -16,11 +16,12 @@ use serde_json::Value;
 
 use crate::cancel::CancelToken;
 use crate::error::{Error, Result};
-use crate::net::winhttp::{self, HttpError, HttpMethod, HttpRequest, ResponseSink};
+use crate::net::winhttp::{HttpMethod, HttpRequest};
 use crate::util::escape_data_string;
 use crate::{tr, trs};
 
 use super::endpoints::CwsEndpoints;
+use super::{Delivery, send_api};
 
 /// OAuth クライアント ID の環境変数
 pub const ENV_CLIENT_ID: &str = "CWS_CLIENT_ID";
@@ -124,7 +125,7 @@ impl CwsEnv {
 /// publisherId の最小の長さ
 pub const MIN_PUBLISHER_ID_LEN: usize = 8;
 
-/// publisherId の形式（`[A-Za-z0-9._-]{1,128}`）
+/// publisherId の形式（`[A-Za-z0-9._-]{8,128}`）
 pub fn is_valid_publisher_id(value: &str) -> bool {
     // "me" のような別名や極端に短い値は、伏せ字で出力の一部（"name" など）を壊し、実在の ID でもないので受け付けない
     (MIN_PUBLISHER_ID_LEN..=128).contains(&value.len())
@@ -216,8 +217,8 @@ pub fn fetch_access_token(
         escape_data_string(&credentials.client_secret),
         escape_data_string(&credentials.refresh_token)
     );
-    let service = trs!("api.service_google_oauth");
-    let response = winhttp::send(
+    // トークン取得は何も変えない要求なので Read（失敗は確定した失敗。中断は 130）
+    let response = send_api(
         HttpRequest {
             method: HttpMethod::Post,
             target: endpoints.token_target(),
@@ -228,23 +229,13 @@ pub fn fetch_access_token(
             ],
             timeout: TOKEN_TIMEOUT,
             total_timeout: TOKEN_TIMEOUT,
-            service,
+            service: trs!("api.service_google_oauth"),
         },
-        ResponseSink::Memory {
-            max_bytes: MAX_TOKEN_RESPONSE_BYTES,
-        },
+        MAX_TOKEN_RESPONSE_BYTES,
+        Delivery::Read,
         cancel,
-    )
-    .map_err(|e| match e {
-        HttpError::Cancelled => Error::Cancelled,
-        HttpError::TimedOut => Error::Api(tr!(
-            "update.no_response_from_within_seconds_timed_out",
-            service = service,
-            seconds = TOKEN_TIMEOUT.as_secs()
-        )),
-        HttpError::Failed(m) => Error::Api(m),
-    })?;
-    let text = String::from_utf8_lossy(&response.body);
+    )?;
+    let text = response.body;
     if !(200..300).contains(&response.status) {
         let detail = token_error_detail(&text);
         return Err(Error::Api(tr!(

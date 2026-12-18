@@ -21,13 +21,11 @@
 //! ロケールのキーは `locales` と同じ規則で正規化する（`zh_CN` と `zh-CN` は同じ）。
 
 use std::collections::HashSet;
-use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
-use serde::de::{MapAccess, Visitor};
 
-use crate::config::{check_locale_entry, resolve_under};
+use crate::config::{check_locale_entry, deserialize_ordered, resolve_under};
 use crate::error::{Error, Result};
 use crate::images::MAX_SCREENSHOTS;
 use crate::util::is_blank;
@@ -72,24 +70,10 @@ impl<'de> Deserialize<'de> for OrderedScreenshots {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> std::result::Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = OrderedScreenshots;
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str(trs!("config.an_object_keyed_by_locale_code"))
-            }
-            fn visit_map<A: MapAccess<'de>>(
-                self,
-                mut map: A,
-            ) -> std::result::Result<Self::Value, A::Error> {
-                let mut entries = Vec::new();
-                while let Some((k, v)) = map.next_entry::<String, Option<ScreenshotsDto>>()? {
-                    entries.push((k, v));
-                }
-                Ok(OrderedScreenshots(entries))
-            }
-        }
-        deserializer.deserialize_map(V)
+        deserialize_ordered(deserializer, || {
+            trs!("config.an_object_keyed_by_locale_code")
+        })
+        .map(OrderedScreenshots)
     }
 }
 

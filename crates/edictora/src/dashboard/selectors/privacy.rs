@@ -2,7 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use super::{ElementInfo, has_label_line, item_page_state, remove_white_space};
+use super::{
+    ElementInfo, TextInputKind, ensure_text_input_writable, has_label_line, item_page_state,
+    remove_white_space,
+};
 use crate::dashboard::text::{DashboardText, PrivacyText};
 use crate::dashboard::write_gate::ItemPageState;
 use crate::error::{Error, Result};
@@ -159,8 +162,9 @@ pub fn collected_kinds(
     checks: &[ElementInfo],
 ) -> Result<Option<BTreeSet<DataKind>>> {
     let mut set = BTreeSet::new();
-    for kind in DataKind::ALL {
-        match find_checkbox(checks, p.data_kind_labels[kind_index(kind)])? {
+    // `data_kind_labels` は `DataKind::ALL` と同じ並び（dashboard/text.rs）
+    for (kind, label) in DataKind::ALL.into_iter().zip(p.data_kind_labels) {
+        match find_checkbox(checks, label)? {
             None => return Ok(None),
             Some(c) => {
                 if c.checked == Some(true) {
@@ -205,21 +209,7 @@ pub fn privacy_page_state(
 
 /// 書き込み先のテキスト欄として使えるか確かめる（textarea で、編集できること）
 pub fn ensure_privacy_text_writable(element: &ElementInfo, name: &str) -> Result<()> {
-    if element.tag != "textarea" {
-        return Err(Error::Dashboard(tr!(
-            "dashboard.the_field_is_not_a_text_input",
-            name = name,
-            tag = element.tag,
-            input_type = element.r#type
-        )));
-    }
-    if element.disabled || element.read_only {
-        return Err(Error::WriteBlocked(tr!(
-            "dashboard.the_field_cannot_be_edited",
-            name = name
-        )));
-    }
-    Ok(())
+    ensure_text_input_writable(element, TextInputKind::TextArea, name)
 }
 
 /// プライバシー ポリシー URL の入力欄（`input[type=text]`）を、ラベルの 1 行の完全一致で探す。
@@ -245,19 +235,5 @@ pub fn find_policy_url_input<'a>(
 /// 書き込み先のプライバシー ポリシー URL 欄として使えるか確かめる（input の 1 行テキストで、編集できること）。
 /// textarea 用の [`ensure_privacy_text_writable`] とは別（textarea の検査を広げない）
 pub fn ensure_privacy_url_writable(element: &ElementInfo, name: &str) -> Result<()> {
-    if element.tag != "input" || !matches!(element.r#type.as_str(), "" | "text" | "url") {
-        return Err(Error::Dashboard(tr!(
-            "dashboard.the_field_is_not_a_text_input",
-            name = name,
-            tag = element.tag,
-            input_type = element.r#type
-        )));
-    }
-    if element.disabled || element.read_only {
-        return Err(Error::WriteBlocked(tr!(
-            "dashboard.the_field_cannot_be_edited",
-            name = name
-        )));
-    }
-    Ok(())
+    ensure_text_input_writable(element, TextInputKind::SingleLine, name)
 }

@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use crate::net::winhttp::HttpTarget;
+use crate::trs;
 use crate::util::escape_data_string;
 
 /// 本番のホスト
@@ -68,20 +69,23 @@ impl AmoEndpoints {
     pub fn image_target(&self, url: &str) -> Result<HttpTarget, String> {
         let text = url.trim();
         let shown: String = text.chars().take(60).collect();
+        // 理由は辞書の文言（`amo.refusing_to_fetch_the_image` に埋めて、diff・pull・push の出力に出る）
         let refuse = |reason: &str| format!("{reason}: {shown}");
+        let unusable = || refuse(trs!("amo.image_refusal_unusable_url"));
+        let host_not_allowed = || refuse(trs!("amo.image_refusal_host_not_allowed"));
         if text.is_empty() || text.chars().any(|c| c.is_control() || c.is_whitespace()) {
-            return Err(refuse("not a usable image URL"));
+            return Err(unusable());
         }
         if text.contains(['#', '\\']) {
-            return Err(refuse("not a usable image URL"));
+            return Err(unusable());
         }
         let prefix = if self.secure { "https://" } else { "http://" };
         let rest = text
             .strip_prefix(prefix)
-            .ok_or_else(|| refuse("the image URL does not use the expected scheme"))?;
+            .ok_or_else(|| refuse(trs!("amo.image_refusal_unexpected_scheme")))?;
         let (authority, tail) = match rest.find('/') {
             Some(i) => (&rest[..i], &rest[i..]),
-            None => return Err(refuse("not a usable image URL")),
+            None => return Err(unusable()),
         };
         if self.secure {
             let host = authority.to_ascii_lowercase();
@@ -94,24 +98,24 @@ impl AmoEndpoints {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
             if !host_ok || !plain {
-                return Err(refuse("the image host is not allowed"));
+                return Err(host_not_allowed());
             }
         } else if authority != format!("{}:{}", self.host, self.port) {
-            return Err(refuse("the image host is not allowed"));
+            return Err(host_not_allowed());
         }
         let (path, query) = match tail.split_once('?') {
             Some((p, q)) => (p, Some(q)),
             None => (tail, None),
         };
         if path.split('/').any(|segment| segment == "..") {
-            return Err(refuse("not a usable image URL"));
+            return Err(unusable());
         }
         if let Some(q) = query
             && !q
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'=' | b'&' | b'_' | b'.' | b'-'))
         {
-            return Err(refuse("not a usable image URL"));
+            return Err(unusable());
         }
         // 本番は検査済みの（小文字にした）ホストへそのまま繋ぐ（CDN のホストを addons.mozilla.org へ付け替えない）。
         // loopback は自分のホスト・ポート（上で authority が一致済み）
@@ -206,22 +210,6 @@ mod tests {
         assert!(cdn.secure && cdn.port == 443);
         let upper = e.image_target("https://ADDONS.MOZILLA.ORG/a.png").unwrap();
         assert_eq!(upper.host, "addons.mozilla.org");
-        for bad in [
-            "http://addons.mozilla.org/a.png",
-            "https://evil.example/a.png",
-            "https://addons.mozilla.org.evil.example/a.png",
-            "https://evilcdn.mozilla.net/a.png",
-            "https://user@addons.mozilla.org/a.png",
-            "https://addons.mozilla.org:8443/a.png",
-            "https://addons.mozilla.org",
-            "https://addons.mozilla.org/a/../b.png",
-            "https://addons.mozilla.org/a.png#x",
-            "https://addons.mozilla.org/a.png?x=%0d",
-            "https://addons.mozilla.org/a b.png",
-            "",
-        ] {
-            assert!(e.image_target(bad).is_err(), "{bad}");
-        }
     }
 
     #[test]
@@ -238,7 +226,10 @@ mod tests {
         assert!(e.image_target("http://localhost:4000/img/1.png").is_err());
     }
 
-    const NOT_USABLE: &str = "not a usable image URL";
+    /// 拒む理由は辞書経由（テストは日本語で走るので、英文の直書きに戻ると失敗する）
+    fn not_usable() -> &'static str {
+        trs!("amo.image_refusal_unusable_url")
+    }
 
     #[test]
     fn 画像の接続先は検査したホストとパスとクエリをそのまま持つ() {
@@ -296,7 +287,7 @@ mod tests {
         ] {
             assert_eq!(
                 e.image_target(bad),
-                Err(format!("{NOT_USABLE}: {}", bad.trim())),
+                Err(format!("{}: {}", not_usable(), bad.trim())),
                 "{bad:?}"
             );
         }
@@ -305,25 +296,21 @@ mod tests {
     #[test]
     fn 画像のurlの先頭が違えば_スキームの理由() {
         let e = AmoEndpoints::production();
+        let scheme = trs!("amo.image_refusal_unexpected_scheme");
         assert_eq!(
             e.image_target("http://addons.mozilla.org/a.png"),
-            Err(
-                "the image URL does not use the expected scheme: http://addons.mozilla.org/a.png"
-                    .to_string()
-            )
+            Err(format!("{scheme}: http://addons.mozilla.org/a.png"))
         );
         assert_eq!(
             AmoEndpoints::loopback(4000).image_target("https://127.0.0.1:4000/a.png"),
-            Err(
-                "the image URL does not use the expected scheme: https://127.0.0.1:4000/a.png"
-                    .to_string()
-            )
+            Err(format!("{scheme}: https://127.0.0.1:4000/a.png"))
         );
     }
 
     #[test]
     fn 画像のホストが許可されなければ_ホストの理由() {
         let e = AmoEndpoints::production();
+        let host_refusal = trs!("amo.image_refusal_host_not_allowed");
         for bad in [
             "https://evil.example/a.png",
             "https://addons.mozilla.org.evil.example/a.png",
@@ -339,13 +326,13 @@ mod tests {
         ] {
             assert_eq!(
                 e.image_target(bad),
-                Err(format!("the image host is not allowed: {bad}")),
+                Err(format!("{host_refusal}: {bad}")),
                 "{bad}"
             );
         }
         assert_eq!(
             AmoEndpoints::loopback(4000).image_target("http://127.0.0.1:4001/a.png"),
-            Err("the image host is not allowed: http://127.0.0.1:4001/a.png".to_string())
+            Err(format!("{host_refusal}: http://127.0.0.1:4001/a.png"))
         );
     }
 
@@ -356,7 +343,7 @@ mod tests {
         assert_eq!(shown.chars().count(), 60);
         assert_eq!(
             AmoEndpoints::production().image_target(&long),
-            Err(format!("{NOT_USABLE}: {shown}"))
+            Err(format!("{}: {shown}", not_usable()))
         );
     }
 

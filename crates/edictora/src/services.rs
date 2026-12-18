@@ -305,7 +305,7 @@ pub fn push(
 }
 
 /// push 系の失敗の記録。ダッシュボード系の失敗のうちログイン切れ以外で `report_failure` を呼んでから、そのエラーを返す。
-/// 書き込み不可（WriteBlocked）でも記録する。submit も同じ条件（呼び出し側で判断する）。
+/// 書き込み不可（WriteBlocked）でも記録する。submit もこの関数を通す。
 fn reported_push_failure<T>(
     page: &mut dyn EditorPage,
     operation: &str,
@@ -645,16 +645,10 @@ pub fn submit(
             ));
             page.submit_for_review(confirm, cancel)
         };
-    match run(page, confirm) {
-        Ok(r) => Ok(r),
-        // スナップショットを保存する条件: ダッシュボード系の失敗のうち、ログイン切れ以外（push 系と同じ）。
-        // 送信ボタンが無効で止まった（WriteBlocked）ときも、原因（空欄の欄・画面の警告）を後から確かめられるよう保存する。
-        Err(e) if e.is_dashboard() && e != Error::LoginRequired => {
-            report_failure(page, "submit", item_id, &e, progress);
-            Err(e)
-        }
-        Err(e) => Err(e),
-    }
+    let result = run(page, confirm);
+    // スナップショットを保存する条件は push 系と同じ（ダッシュボード系の失敗のうち、ログイン切れ以外）。
+    // 送信ボタンが無効で止まった（WriteBlocked）ときも、原因（空欄の欄・画面の警告）を後から確かめられるよう保存する。
+    reported_push_failure(page, "submit", item_id, result, progress)
 }
 
 /// 対象欄のうち、読み出した値が正本と一致しない欄を `fields` の並びのまま返す。

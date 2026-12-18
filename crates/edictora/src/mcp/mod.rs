@@ -323,26 +323,7 @@ fn build_amo_cli_args(
     } else {
         &["items", "locales"]
     };
-    if let Some(unknown) = args.keys().find(|k| !allowed.contains(&k.as_str())) {
-        return Err(ArgumentError(format!(
-            "Argument {unknown} is not allowed (allowed: {}). Showing the browser, signing in, and choosing a profile are not available from this tool",
-            allowed.join(", ")
-        )));
-    }
-    let strings = |key: &str| -> std::result::Result<Vec<String>, ArgumentError> {
-        match args.get(key) {
-            None | Some(Value::Null) => Ok(Vec::new()),
-            Some(Value::Array(a)) => a
-                .iter()
-                .map(|v| {
-                    v.as_str()
-                        .map(str::to_string)
-                        .ok_or_else(|| ArgumentError(format!("{key} must be an array of strings")))
-                })
-                .collect(),
-            Some(_) => Err(ArgumentError(format!("{key} must be an array of strings"))),
-        }
-    };
+    reject_unknown_arguments(args, allowed)?;
     let mut cli: Vec<String> = vec!["amo".into(), action.into()];
     if action == "push" {
         let item = match args.get("item") {
@@ -367,11 +348,11 @@ fn build_amo_cli_args(
         }
         cli.push(format!("--item={item}"));
     } else {
-        for item in strings("items")? {
+        for item in string_array(args, "items")? {
             cli.push(format!("--item={}", valid_addon(&item)?));
         }
     }
-    for locale in strings("locales")? {
+    for locale in string_array(args, "locales")? {
         cli.push(format!("--locale={}", valid_locale(&locale)?));
     }
     if action == "push" {
@@ -719,6 +700,44 @@ fn api_tool_definitions() -> Vec<Value> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArgumentError(pub String);
 
+/// スキーマに無い引数は黙って無視しない（show_browser などを渡されても効かないことを、はっきり返す）。
+/// 許可する引数が無いツールは「none」と示す
+fn reject_unknown_arguments(
+    args: &Map<String, Value>,
+    allowed: &[&str],
+) -> std::result::Result<(), ArgumentError> {
+    if let Some(unknown) = args.keys().find(|k| !allowed.contains(&k.as_str())) {
+        return Err(ArgumentError(format!(
+            "Argument {unknown} is not allowed (allowed: {}). Showing the browser, signing in, and choosing a profile are not available from this tool",
+            if allowed.is_empty() {
+                "none".to_string()
+            } else {
+                allowed.join(", ")
+            }
+        )));
+    }
+    Ok(())
+}
+
+/// 引数 `key` を文字列の配列として読む（無い・null は空）。配列でない・文字列以外を含むときは誤り
+fn string_array(
+    args: &Map<String, Value>,
+    key: &str,
+) -> std::result::Result<Vec<String>, ArgumentError> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| ArgumentError(format!("{key} must be an array of strings")))
+            })
+            .collect(),
+        Some(_) => Err(ArgumentError(format!("{key} must be an array of strings"))),
+    }
+}
+
 /// ツールの呼び出しを CLI の引数の配列に変換する。`edictora_list_items` は `Ok(None)`（CLI を通さない）
 pub fn build_cli_args(
     name: &str,
@@ -747,32 +766,8 @@ pub fn build_cli_args(
             return Err(ArgumentError(format!("Unknown tool: {name}")));
         }
     };
-    // スキーマに無い引数は黙って無視しない（show_browser などを渡されても効かないことを、はっきり返す）
-    if let Some(unknown) = args.keys().find(|k| !allowed.contains(&k.as_str())) {
-        return Err(ArgumentError(format!(
-            "Argument {unknown} is not allowed (allowed: {}). Showing the browser, signing in, and choosing a profile are not available from this tool",
-            if allowed.is_empty() {
-                "none".to_string()
-            } else {
-                allowed.join(", ")
-            }
-        )));
-    }
+    reject_unknown_arguments(args, allowed)?;
 
-    let strings = |key: &str| -> std::result::Result<Vec<String>, ArgumentError> {
-        match args.get(key) {
-            None | Some(Value::Null) => Ok(Vec::new()),
-            Some(Value::Array(a)) => a
-                .iter()
-                .map(|v| {
-                    v.as_str()
-                        .map(str::to_string)
-                        .ok_or_else(|| ArgumentError(format!("{key} must be an array of strings")))
-                })
-                .collect(),
-            Some(_) => Err(ArgumentError(format!("{key} must be an array of strings"))),
-        }
-    };
     let confirm = match args.get("confirm") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(b)) => *b,
@@ -810,11 +805,11 @@ pub fn build_cli_args(
             ]));
         }
     };
-    for item in strings("items")? {
+    for item in string_array(args, "items")? {
         cli.push("--item".into());
         cli.push(valid_item(&item)?);
     }
-    for locale in strings("locales")? {
+    for locale in string_array(args, "locales")? {
         cli.push("--locale".into());
         cli.push(valid_locale(&locale)?);
     }
@@ -898,7 +893,7 @@ fn api_allowed_arguments(action: &str) -> &'static [&'static str] {
             "confirm",
         ],
         "reviews" => &["item", "pageSize", "pageToken", "orderBy", "filter"],
-        _ => &[
+        "metrics" => &[
             "item",
             "metrics",
             "dimension",
@@ -907,6 +902,8 @@ fn api_allowed_arguments(action: &str) -> &'static [&'static str] {
             "pageSize",
             "pageToken",
         ],
+        // `api_action_of` が返す action は上の 10 個だけなので、ここには来ない（来ても引数は何も許さない）
+        _ => &[],
     }
 }
 
@@ -918,13 +915,7 @@ fn build_api_cli_args(
     action: &str,
     args: &Map<String, Value>,
 ) -> std::result::Result<Vec<String>, ArgumentError> {
-    let allowed = api_allowed_arguments(action);
-    if let Some(unknown) = args.keys().find(|k| !allowed.contains(&k.as_str())) {
-        return Err(ArgumentError(format!(
-            "Argument {unknown} is not allowed (allowed: {}). Showing the browser, signing in, and choosing a profile are not available from this tool",
-            allowed.join(", ")
-        )));
-    }
+    reject_unknown_arguments(args, api_allowed_arguments(action))?;
 
     let text = |key: &str| -> std::result::Result<Option<String>, ArgumentError> {
         match args.get(key) {

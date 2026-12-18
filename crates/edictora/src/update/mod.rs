@@ -275,7 +275,8 @@ pub fn run_update(
     })
 }
 
-/// 実行中の exe のインストール先で、本物の Update.exe を使って更新する（`edictora update` と更新用 exe の本体）。
+/// 実行中の exe のインストール先で、本物の Update.exe を使って更新する（`edictora update` の本体。
+/// 呼び出し元は `cli::run_real_update` だけで、更新用 exe（`updater_main.rs`）は [`run_update`] を直接呼ぶ）。
 /// インストールされていなければ [`Error::Update`]（理由つき）
 pub fn run_installed_update(
     source: &UpdateSource,

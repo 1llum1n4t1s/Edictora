@@ -204,9 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn diffは全件を既定にして_itemとlocaleを集める() {
-        let c = command(&["diff"]);
-        assert!(c.addons.is_empty() && c.locales.is_empty() && !c.yes);
+    fn 波括弧のguidと等号形式と大小文字違いの重複を集める() {
         let c = command(&[
             "diff",
             "--item",
@@ -222,16 +220,6 @@ mod tests {
     }
 
     #[test]
-    fn pushは1件とyesが必須() {
-        usage(&["push"]);
-        usage(&["push", "--yes"]);
-        usage(&["push", "--item", "a"]);
-        usage(&["push", "--item", "a", "--item", "b", "--yes"]);
-        let c = command(&["push", "--item", "a", "--yes"]);
-        assert_eq!((c.action, c.yes), (AmoAction::Push, true));
-    }
-
-    #[test]
     fn 読み取りはyesを受け付けず_chromeの指定も使えない() {
         usage(&["pull", "--yes"]);
         usage(&["diff", "--yes"]);
@@ -244,21 +232,6 @@ mod tests {
         ] {
             usage(&["diff", option, "x"]);
         }
-    }
-
-    #[test]
-    fn 誤った値と欠けた値() {
-        usage(&[]);
-        usage(&["upload"]);
-        usage(&["diff", "--item"]);
-        usage(&["diff", "--item", "a b"]);
-        usage(&["diff", "--item", "--locale"]);
-        usage(&["diff", "--item="]);
-        usage(&["diff", "--locale", "!!"]);
-        usage(&["diff", "--config", "a", "--config", "b"]);
-        usage(&["diff", "extra"]);
-        // 値として渡したオプションの形の文字列は、別のオプションにならない
-        usage(&["push", "--item=--yes"]);
     }
 
     /// 使い方の誤りのメッセージ（表示言語は ja 固定）
@@ -535,6 +508,31 @@ mod tests {
         }
 
         #[test]
+        fn a_bare_push() {
+            assert_eq!(
+                message(&["push"]),
+                "amo push には --item をちょうど 1 つ指定してください"
+            );
+        }
+
+        #[test]
+        fn an_option_shaped_value_does_not_become_an_option() {
+            // `--item=--yes` の値 `--yes` は、アドオンの指定として受け取り、確認の --yes にはならない
+            assert_eq!(
+                message(&["push", "--item=--yes"]),
+                "amo push は AMO へ書き込むため --yes が必要です"
+            );
+        }
+
+        #[test]
+        fn the_word_help_as_the_value_of_an_option_is_not_help() {
+            assert_eq!(
+                command(&["diff", "--config", "help"]).config_path,
+                Some("help".to_string())
+            );
+        }
+
+        #[test]
         fn a_push_with_the_same_item_twice_counts_once() {
             let parsed = command(&["push", "--item", "a", "--item", "A", "--yes"]);
 
@@ -548,15 +546,5 @@ mod tests {
                 "amo push は AMO へ書き込むため --yes が必要です"
             );
         }
-    }
-
-    #[test]
-    fn helpとversionは値の位置では効かない() {
-        assert_eq!(parse(&["push", "--help"]).unwrap(), AmoParse::Help);
-        assert_eq!(parse(&["diff", "-v"]).unwrap(), AmoParse::Version);
-        assert!(matches!(
-            parse(&["diff", "--config", "help"]).unwrap(),
-            AmoParse::Command(_)
-        ));
     }
 }

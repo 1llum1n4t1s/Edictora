@@ -145,8 +145,7 @@
         height: Math.round(r.height)
       };
     };
-    const optionInfo = (el, i) => {
-      const lists = [...document.querySelectorAll("[role=listbox]")];
+    const optionInfo = (el, i, lists) => {
       const list = el.closest("[role=listbox]");
       const r = (list || el).getBoundingClientRect();
       const parts = [];
@@ -467,7 +466,13 @@
       collect: (kind) => {
         const els = sources[kind]();
         store[kind] = els;
-        return kind === "fileInput" ? els.map(fileInfo) : kind === "listboxOption" ? els.map(optionInfo) : els.map(info);
+        if (kind === "fileInput")
+          return els.map(fileInfo);
+        if (kind === "listboxOption") {
+          const lists = [...document.querySelectorAll("[role=listbox]")];
+          return els.map((el, i) => optionInfo(el, i, lists));
+        }
+        return els.map(info);
       },
       collectSlot: (kind, slotIndex) => {
         const input = (store.fileInput || [])[slotIndex];

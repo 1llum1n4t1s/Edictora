@@ -247,10 +247,18 @@ pub fn pick_language_combobox<'a>(
     t: &DashboardText,
     comboboxes: &'a [ElementInfo],
 ) -> Result<&'a ElementInfo> {
-    let label = t.language_label;
-    // 部分一致ではなく「ラベルの 1 行が完全一致」で選ぶ。
-    // 実画面ではカテゴリ欄の親要素に「すべての言語用」という説明があり、部分一致だと
-    // カテゴリ欄まで「言語」に当たって 2 件になった（2026-11-13 の実ダッシュボードで確認）。
+    pick_combobox_by_label(comboboxes, t.language_label)
+}
+
+/// コンボボックスを、ラベルで 1 つに絞って選ぶ（言語欄・カテゴリ欄で共通）。ちょうど 1 つでなければ止める。
+///
+/// 部分一致ではなく「ラベルの 1 行が完全一致」で選ぶ。
+/// 実画面ではカテゴリ欄の親要素に「すべての言語用」という説明があり、部分一致だと
+/// カテゴリ欄まで「言語」に当たって 2 件になった（2026-11-13 の実ダッシュボードで確認）。
+fn pick_combobox_by_label<'a>(
+    comboboxes: &'a [ElementInfo],
+    label: &str,
+) -> Result<&'a ElementInfo> {
     exactly_one(
         comboboxes.iter().filter(|c| {
             has_label_line(Some(&c.label), label) || has_label_line(Some(&c.text), label)
@@ -453,19 +461,41 @@ pub fn pick_description(textareas: &[ElementInfo]) -> Result<&ElementInfo> {
 
 /// 書き込み先として使える入力欄か確かめる（不可ならエラー）
 pub fn ensure_writable(element: &ElementInfo, field: ListingField) -> Result<()> {
-    let ok = if field == ListingField::Description {
-        element.tag == "textarea"
+    let kind = if field == ListingField::Description {
+        TextInputKind::TextArea
     } else {
-        element.tag == "input" && matches!(element.r#type.as_str(), "" | "text" | "url")
+        TextInputKind::SingleLine
     };
-    let name = field.display_name();
-    let (tag, ty) = (&element.tag, &element.r#type);
+    ensure_text_input_writable(element, kind, field.display_name())
+}
+
+/// 書き込み先の入力欄の形（textarea の検査を 1 行入力へ広げないため、種類を明示して分ける）
+enum TextInputKind {
+    /// `textarea`
+    TextArea,
+    /// `input` の 1 行テキスト（type が空・`text`・`url`）
+    SingleLine,
+}
+
+/// 入力欄の形が `kind` のとおりで、編集できることを確かめる。
+/// 形が違えば `Dashboard`、無効・読み取り専用なら `WriteBlocked`（掲載情報の欄とプライバシータブの欄で共通）
+fn ensure_text_input_writable(
+    element: &ElementInfo,
+    kind: TextInputKind,
+    name: &str,
+) -> Result<()> {
+    let ok = match kind {
+        TextInputKind::TextArea => element.tag == "textarea",
+        TextInputKind::SingleLine => {
+            element.tag == "input" && matches!(element.r#type.as_str(), "" | "text" | "url")
+        }
+    };
     if !ok {
         return Err(Error::Dashboard(tr!(
             "dashboard.the_field_is_not_a_text_input",
             name = name,
-            tag = tag,
-            input_type = ty
+            tag = element.tag,
+            input_type = element.r#type
         )));
     }
     if element.disabled || element.read_only {
@@ -515,11 +545,18 @@ pub fn submit_blocked_message(base: &str, blank: &[ListingField], shown: &[Strin
             .join(trs!("cli.name_separator"));
         text.push_str(&tr!("dashboard.empty_url_fields", names = names));
     }
-    if !shown.is_empty() {
-        let joined = shown.join(" / ");
-        text.push_str(&tr!("dashboard.shown", joined = joined));
-    }
+    text.push_str(&shown_suffix(shown));
     text
+}
+
+/// 画面に出ている理由・警告メッセージ（`result_messages` を通した一覧）を、エラー文の末尾に足す文にする。
+/// 1 件も無ければ空文字
+pub(crate) fn shown_suffix(shown: &[String]) -> String {
+    if shown.is_empty() {
+        return String::new();
+    }
+    let joined = shown.join(" / ");
+    tr!("dashboard.shown", joined = joined)
 }
 
 /// 1 つのメッセージが成功の語 `keyword` を表しているか。

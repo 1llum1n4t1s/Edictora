@@ -6,14 +6,14 @@
 //!   通信の前に共有で取る（`api` と同じ）。
 //! - 引数・設定・正本ファイル・環境変数の誤りは、通信の前に終了コード 2（不足した変数は名前だけを出す）。
 //! - **標準出力・標準エラー・ログへ書く文字列は、例外なく [`Redactor`] を通す**（issuer・secret・JWT を伏せる）。
-//!   ログに書くのは操作名・アドオン・段階だけで、URL・ヘッダー・本文は書かない。
+//!   ログに書くのは操作名・アドオン・段階だけで、URL・ヘッダーは書かない。失敗の文は伏せ字を通し、応答本文の抜粋を含みうる。
 //! - 書き込みで結果不明（6）になったら、`amo diff` で現状を確かめるまで書き直さないよう案内する。
 
 use std::sync::OnceLock;
 
 use regex::Regex;
 
-use crate::amo::compare::{AmoField, lookup};
+use crate::amo::compare::{AmoField, expected_field, lookup, snapshot_field};
 use crate::amo::expected::{ExpectedAddon, build_expected};
 use crate::amo::services::{self, DiffResult, PullResult, PushReport, PushStep};
 use crate::amo::snapshot::LocalizedText;
@@ -24,7 +24,6 @@ use crate::cws_api::redact::SecretRedactor;
 use crate::error::{Error, Result};
 use crate::logging::{LogLevel, log, log_error_detail};
 use crate::redirect;
-use crate::update::lock::{LockFile, is_held_by_another};
 use crate::util::{eq_ic, format_n0, utf16_len};
 use crate::{tr, trs};
 
@@ -103,19 +102,9 @@ impl CliApp<'_> {
         };
         let redactor = Redactor::new(&credentials);
 
-        let _running = match LockFile::try_acquire_shared(&self.paths.running_lock_path()) {
-            Ok(lock) => Some(lock),
-            Err(e) if is_held_by_another(&e) => {
-                self.errln(trs!("cli.error_an_edictora_update_is_being_applied"));
-                return exit_codes::FAILURE;
-            }
-            Err(e) => {
-                log(
-                    &format!("実行中を知らせるロックファイルを開けませんでした（続行します）: {e}"),
-                    LogLevel::Warning,
-                );
-                None
-            }
+        let _running = match self.acquire_running_lock() {
+            Ok(lock) => lock,
+            Err(code) => return code,
         };
 
         let name = amo.action.name();
@@ -356,45 +345,15 @@ fn format_pull(expected: &ExpectedAddon, result: &PullResult) -> (String, bool) 
             .policy
             .as_ref()
             .map_or(&empty, |p| &p.privacy_policy);
-        for (field, managed, map) in [
-            (AmoField::Name, locale.name.is_some(), &snapshot.name),
-            (
-                AmoField::Summary,
-                locale.summary.is_some(),
-                &snapshot.summary,
-            ),
-            (
-                AmoField::Description,
-                locale.description.is_some(),
-                &snapshot.description,
-            ),
-            (
-                AmoField::Homepage,
-                locale.homepage.is_some(),
-                &snapshot.homepage,
-            ),
-            (
-                AmoField::SupportUrl,
-                locale.support_url.is_some(),
-                &snapshot.support_url,
-            ),
-            (
-                AmoField::SupportEmail,
-                locale.support_email.is_some(),
-                &snapshot.support_email,
-            ),
-            (
-                AmoField::PrivacyPolicy,
-                locale.privacy_policy.is_some(),
-                policy,
-            ),
-        ] {
-            if !managed {
+        // 表示の順は `AmoField::ALL`（設定に書いた欄だけ）。privacyPolicy は別のエンドポイントの読み出し
+        for field in AmoField::ALL {
+            if expected_field(locale, field).is_none() {
                 continue;
             }
+            let map = snapshot_field(snapshot, field).unwrap_or(policy);
             let value = value_of(map, code);
             let key = field.config_key();
-            if matches!(field, AmoField::Description | AmoField::PrivacyPolicy) {
+            if field.is_markdown() {
                 lines.push(tr!(
                     "amo.characters",
                     locale = code,

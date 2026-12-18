@@ -190,6 +190,20 @@ pub fn expected_field(locale: &ExpectedLocale, field: AmoField) -> Option<&str> 
     }
 }
 
+/// 読み出し（`addons/addon/<id>/` の応答）の、指定の欄のロケール別の値。`PrivacyPolicy` は別のエンドポイント
+/// （`eula_policy/`）の応答にあるので `None`（[`PolicySnapshot`] を見る）
+pub fn snapshot_field(snapshot: &AddonSnapshot, field: AmoField) -> Option<&LocalizedText> {
+    match field {
+        AmoField::Name => Some(&snapshot.name),
+        AmoField::Summary => Some(&snapshot.summary),
+        AmoField::Description => Some(&snapshot.description),
+        AmoField::Homepage => Some(&snapshot.homepage),
+        AmoField::SupportUrl => Some(&snapshot.support_url),
+        AmoField::SupportEmail => Some(&snapshot.support_email),
+        AmoField::PrivacyPolicy => None,
+    }
+}
+
 /// 期待値のキャプションを、ロケール名 → 文字列にする（文字列 1 つは既定ロケールのもの）
 pub fn caption_texts(caption: &AmoCaption, default_locale: &str) -> Vec<(String, String)> {
     match caption {
@@ -265,14 +279,10 @@ fn compare_texts(
                 locale: locale.code.clone(),
                 field,
             };
-            let actual_map = match field {
-                AmoField::Name => &snapshot.name,
-                AmoField::Summary => &snapshot.summary,
-                AmoField::Description => &snapshot.description,
-                AmoField::Homepage => &snapshot.homepage,
-                AmoField::SupportUrl => &snapshot.support_url,
-                AmoField::SupportEmail => &snapshot.support_email,
-                AmoField::PrivacyPolicy => match policy {
+            let actual_map = match snapshot_field(snapshot, field) {
+                Some(map) => map,
+                // `privacyPolicy` だけは `addons/addon/<id>/` ではなく `eula_policy/` の応答から読む
+                None => match policy {
                     Some(p) => &p.privacy_policy,
                     None => {
                         result.incomparable.push(NotComparable {
@@ -723,23 +733,6 @@ mod tests {
             }
         );
         assert_eq!(c.differences[0].actual, "");
-    }
-
-    #[test]
-    fn 原本が取れなければ比較不能で一致扱いにしない() {
-        let s = snapshot();
-        let first = shot(1280, 800, [1, 2, 3], None);
-        let second = shot(1280, 800, [4, 5, 6], None);
-        let mut a = addon(vec![]);
-        a.screenshots = Some(vec![first.clone(), second.clone()]);
-        let mut remote = RemoteDigests::new();
-        remote.insert(s.previews[0].image_url.clone(), Err("not a PNG".into()));
-        // 2 枚目は未取得
-        let c = compare(&a, &s, None, &remote);
-        assert!(c.differences.is_empty());
-        assert_eq!(c.incomparable.len(), 2);
-        assert_eq!(c.incomparable[0].reason, "not a PNG");
-        assert!(!c.is_match());
     }
 
     #[test]

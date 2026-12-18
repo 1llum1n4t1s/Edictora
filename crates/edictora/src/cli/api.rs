@@ -18,7 +18,6 @@ use crate::cws_api::{CwsClient, CwsCredentials};
 use crate::error::Error;
 use crate::logging::{LogLevel, log};
 use crate::trs;
-use crate::update::lock::{LockFile, is_held_by_another};
 
 use super::args::CliCommand;
 use super::{CliApp, error_line, exit_codes};
@@ -46,19 +45,9 @@ impl CliApp<'_> {
         let mut redactor = redactor_for(&credentials);
 
         // 実行中の印（共有）。更新の適用中なら通信せずに止める
-        let _running = match LockFile::try_acquire_shared(&self.paths.running_lock_path()) {
-            Ok(lock) => Some(lock),
-            Err(e) if is_held_by_another(&e) => {
-                self.errln(trs!("cli.error_an_edictora_update_is_being_applied"));
-                return exit_codes::FAILURE;
-            }
-            Err(e) => {
-                log(
-                    &format!("実行中を知らせるロックファイルを開けませんでした（続行します）: {e}"),
-                    LogLevel::Warning,
-                );
-                None
-            }
+        let _running = match self.acquire_running_lock() {
+            Ok(lock) => lock,
+            Err(code) => return code,
         };
 
         log(&format!("api {name} を実行します"), LogLevel::Info);

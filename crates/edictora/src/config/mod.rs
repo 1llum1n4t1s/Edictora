@@ -201,26 +201,51 @@ impl<'de> Deserialize<'de> for OrderedLocales {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> std::result::Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = OrderedLocales;
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                // serde のエラー文に入り、利用者に見えるので表示言語に合わせる
-                f.write_str(trs!("config.an_object_keyed_by_locale_code"))
-            }
-            fn visit_map<A: MapAccess<'de>>(
-                self,
-                mut map: A,
-            ) -> std::result::Result<Self::Value, A::Error> {
-                let mut entries = Vec::new();
-                while let Some((k, v)) = map.next_entry::<String, Option<LocaleConfigDto>>()? {
-                    entries.push((k, v));
-                }
-                Ok(OrderedLocales(entries))
-            }
-        }
-        deserializer.deserialize_map(V)
+        // 期待する形の文は serde のエラー文に入り、利用者に見えるので表示言語に合わせる
+        deserialize_ordered(deserializer, || {
+            trs!("config.an_object_keyed_by_locale_code")
+        })
+        .map(OrderedLocales)
     }
+}
+
+/// 「キー → 値（null 可）」のオブジェクトを、書いた順のまま読む（`Ordered*` の共通の読み方）。
+///
+/// serde_json の Map は既定でキー順に並べ替えるため、自前の Visitor で順に集める。
+/// `expecting` は型が合わないときのエラー文に入る「期待する形」の説明。表示言語に合わせて呼び出し側が作る
+/// （翻訳キーの文字列は、翻訳の検査がソースから拾えるよう、呼び出し側のリテラルに残す）
+pub(super) fn deserialize_ordered<'de, D, T>(
+    deserializer: D,
+    expecting: fn() -> &'static str,
+) -> std::result::Result<Vec<(String, Option<T>)>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct V<T> {
+        expecting: fn() -> &'static str,
+        entry: std::marker::PhantomData<T>,
+    }
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for V<T> {
+        type Value = Vec<(String, Option<T>)>;
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str((self.expecting)())
+        }
+        fn visit_map<A: MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> std::result::Result<Self::Value, A::Error> {
+            let mut entries = Vec::new();
+            while let Some((k, v)) = map.next_entry::<String, Option<T>>()? {
+                entries.push((k, v));
+            }
+            Ok(entries)
+        }
+    }
+    deserializer.deserialize_map(V {
+        expecting,
+        entry: std::marker::PhantomData,
+    })
 }
 
 // ───────── 読込 ─────────

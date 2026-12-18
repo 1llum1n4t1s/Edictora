@@ -599,16 +599,10 @@ impl EditorPage for DashboardItemPage<'_> {
         )?;
         if !saved {
             let shown = sel::result_messages(t, &messages);
-            let tail = if shown.is_empty() {
-                String::new()
-            } else {
-                let joined = shown.join(" / ");
-                tr!("dashboard.shown", joined = joined)
-            };
             return Err(Error::Dashboard(tr!(
                 "dashboard.could_not_confirm_the_draft_saved_message",
                 saved_message = saved_message,
-                suffix = tail
+                suffix = sel::shown_suffix(&shown)
             )));
         }
         log(
@@ -896,12 +890,7 @@ impl ListingPage for DashboardItemPage<'_> {
         let result_messages = sel::result_messages(t, &messages);
         let status = sel::parse_status(t, Some(&self.body_text(cancel)?));
         if !sent {
-            let tail = if result_messages.is_empty() {
-                String::new()
-            } else {
-                let joined = result_messages.join(" / ");
-                tr!("dashboard.shown", joined = joined)
-            };
+            let tail = sel::shown_suffix(&result_messages);
             let shown_status = status.clone().unwrap_or_else(|| tr!("cli.unknown"));
             return Err(Error::Dashboard(tr!(
                 "dashboard.could_not_confirm_the_submission_message_status",
@@ -1219,11 +1208,8 @@ impl PrivacyPage for DashboardItemPage<'_> {
 
     fn set_data_kinds(&mut self, wanted: &BTreeSet<DataKind>, cancel: &CancelToken) -> Result<()> {
         let p = self.privacy_text()?;
-        for kind in DataKind::ALL {
-            let label = p.data_kind_labels[DataKind::ALL
-                .iter()
-                .position(|k| *k == kind)
-                .expect("ALL に全種類がある")];
+        // `data_kind_labels` は `DataKind::ALL` と同じ並び（dashboard/text.rs）
+        for (kind, label) in DataKind::ALL.into_iter().zip(p.data_kind_labels) {
             self.set_checkbox(
                 &|checks| sel::pick_data_kind_checkbox(p, checks, kind).cloned(),
                 label,

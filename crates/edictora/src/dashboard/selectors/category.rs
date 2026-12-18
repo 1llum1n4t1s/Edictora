@@ -1,6 +1,6 @@
 //! カテゴリ（`[role=listbox]` の一覧とコンボボックス）の要素の選び方・読み方
 
-use super::{ElementInfo, exactly_one, has_label_line};
+use super::{ElementInfo, exactly_one, has_label_line, pick_combobox_by_label};
 use crate::dashboard::text::CategoryText;
 use crate::error::{Error, Result};
 use crate::tr;
@@ -11,20 +11,7 @@ pub fn pick_category_combobox<'a>(
     c: &CategoryText,
     comboboxes: &'a [ElementInfo],
 ) -> Result<&'a ElementInfo> {
-    let label = c.label;
-    exactly_one(
-        comboboxes.iter().filter(|b| {
-            has_label_line(Some(&b.label), label) || has_label_line(Some(&b.text), label)
-        }),
-        || tr!("dashboard.the_combo_box_was_not_found_check", label = label),
-        |n| {
-            tr!(
-                "dashboard.found_combo_boxes_cannot_identify_which_one",
-                count = n,
-                label = label
-            )
-        },
-    )
+    pick_combobox_by_label(comboboxes, c.label)
 }
 
 /// カテゴリの一覧（ラベルの 1 行が完全一致する `[role=listbox]`）に属する選択肢だけを返す（閉じて見えないものも含む）。

@@ -49,7 +49,6 @@ pub fn is_held_by_another(error: &std::io::Error) -> bool {
 #[derive(Debug)]
 pub struct LockFile {
     _file: File,
-    path: PathBuf,
 }
 
 impl LockFile {
@@ -80,15 +79,7 @@ impl LockFile {
         #[cfg(not(windows))]
         let _ = share;
         let file = options.open(path)?;
-        Ok(LockFile {
-            _file: file,
-            path: path.to_path_buf(),
-        })
-    }
-
-    /// ロックファイルの場所
-    pub fn path(&self) -> &Path {
-        &self.path
+        Ok(LockFile { _file: file })
     }
 
     /// このハンドルを子プロセスへ継承させる（std の File は既定で非継承）。

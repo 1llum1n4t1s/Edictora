@@ -28,7 +28,7 @@ use crate::{tr, trs};
 
 use super::compare::{
     AmoField, Comparison, NotComparable, RemoteDigests, Target, compare, lookup, needed_image_urls,
-    normalize_text,
+    normalize_text, snapshot_field,
 };
 use super::expected::ExpectedAddon;
 use super::gate::{self, WriteBlock};
@@ -205,7 +205,8 @@ fn digests(images: &FetchedImages, expected: &ExpectedAddon, reading: &Reading) 
     out
 }
 
-/// 比較に要る原本の URL。`all_previews` なら、順序の違う一致を探すために全プレビューを含める
+/// 比較・表示に要る原本の URL。`all_previews` なら、順序の違う一致を探す（push）・現在値を示す（pull）ために
+/// 全プレビューを含める
 fn image_urls(
     expected: &ExpectedAddon,
     snapshot: &AddonSnapshot,
@@ -247,22 +248,8 @@ pub fn pull(
 ) -> Result<PullResult> {
     progress(&tr!("amo.reading_the_addon", addon = expected.addon));
     let reading = read(client, expected)?;
-    let mut urls = Vec::new();
-    if expected.screenshots.is_some() {
-        urls.extend(
-            reading
-                .snapshot
-                .previews
-                .iter()
-                .map(|p| p.image_url.clone()),
-        );
-    }
-    if expected.icon.is_some()
-        && let Some(url) = &reading.snapshot.icon_url
-    {
-        urls.push(url.clone());
-    }
-    let images = fetch_images(client, &urls)?;
+    // 現在値の表示には全プレビューの原本が要る（寸法が合うものだけでなく）
+    let images = fetch_images(client, &image_urls(expected, &reading.snapshot, true))?;
     Ok(PullResult { reading, images })
 }
 
@@ -464,14 +451,10 @@ impl WritePlan {
 /// AMO の応答に現れるロケールのキー（欄・プレビューのキャプション・プライバシーポリシー）
 fn remote_locale_keys(snapshot: &AddonSnapshot, policy: Option<&PolicySnapshot>) -> Vec<String> {
     let mut keys = BTreeSet::new();
-    for map in [
-        &snapshot.name,
-        &snapshot.summary,
-        &snapshot.description,
-        &snapshot.homepage,
-        &snapshot.support_url,
-        &snapshot.support_email,
-    ] {
+    for map in AmoField::ALL
+        .into_iter()
+        .filter_map(|field| snapshot_field(snapshot, field))
+    {
         keys.extend(map.keys().cloned());
     }
     for preview in &snapshot.previews {
