@@ -51,12 +51,7 @@ Firefox アドオン（addons.mozilla.org = AMO）の掲載情報を、各リポ
 
 ## `description`・`privacy_policy` の Markdown
 
-AMO はこの 2 欄を Markdown として解釈し、読み出しでは URL を `<a href="https://prod.outgoing.prod.webservices.mozgcp.net/v1/<64 桁の 16 進>/https%3A//…" rel="nofollow">URL</a>` にして返す。正本は平文なので、`amo/plain_body.rs` で変換する（`vava` の `update-amo-listing.mjs` の `encodePlainBody` と `amo-verification.mjs` の `readAmoPlainBody` の移植。移植元は vava から削除済みで、skills リポジトリの `b054b03` に残る。ほかの欄には使わない）。
-
-- 送信: 改行を `\n` に寄せて trim した値の、Markdown の記号に `\` を付け、`&` `<` `>` を実体参照にする。backtick で囲んだ URL だけは明示リンク `[URL](URL)` にする（自動リンクが直後の文字まで URL に取り込むのを防ぐ）。
-- 比較: 読み出し値の文字参照を 1 回だけ復号し、許す HTML は `<a>`（属性は `href` と `rel="nofollow"` だけ。行き先は表示の文字列そのものか、AMO の中継経由で同じもの）だけにして平文へ戻してから、正本と比べる。戻せないものは一致にせず差分にする（差分の現在値は、戻せれば平文、戻せなければ返ったまま）。
-- `pull` の表示は、AMO が返したまま。
-- JS の `new URL()` は crate なしで WHATWG の規則を書き写しているが、IDNA の検査（`xn--` の中身など）はしない。影響するのは backtick 内の URL を明示リンクにするかと、リンクの行き先を URL として認めるかだけ。
+AMO はこの 2 欄を Markdown として解釈し、読み出しで URL を中継リンクにするため、送信時はエスケープし、比較時は平文へ戻す（戻せないものは差分）。`pull` の表示は返ったまま。詳細と移植元は [平文変換](../agents/amo-plain-body.md)。
 
 ## 書き込みの安全策と終了コード
 
@@ -75,7 +70,6 @@ AMO は `icon_url` と `icons`（幅ごとの URL）を返す。正本の幅と�
 テストは 127.0.0.1 の偽サーバーのみ。[既知の制約](../agents/known-issues.md)にも記録している。
 
 - `description`・`privacy_policy` をエスケープして書いた後の読み直しが、実 API でも一致するか（読み出しの形は `diff` の実データで確かめたが、このツールからの書き込みは未実施）
-
 - プレビューの `DELETE` が実 API で通るか
 - 画像の取得先のホスト規則（`addons.mozilla.org` と `*.cdn.mozilla.net`）と、URL の `?modified=` クエリの扱い
 - プレビュー作成の位置の欄名（公式の文書は `postion` と誤記している）
