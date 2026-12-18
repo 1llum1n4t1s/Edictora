@@ -17,11 +17,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::thread;
 
-use common::{ITEM_A as ITEM, test_paths, work_dir};
+use common::{ITEM_A as ITEM, no_browser, test_paths, work_dir};
 use edictora::cancel::CancelToken;
 use edictora::cli::{BrowserOpener, CliApp};
 use edictora::cws_api::{CwsApiSetup, CwsEndpoints, CwsEnv};
-use edictora::dashboard::browser::{DashboardBrowser, DashboardBrowserOptions};
 use serde_json::{Value, json};
 
 // ───── 架空の認証情報（偽サーバーにだけ通じる値。出力に出てはいけない） ─────
@@ -31,17 +30,14 @@ const CLIENT_SECRET: &str = "client-secret-FLOWTEST-222";
 const REFRESH_TOKEN: &str = "1//refresh-token-FLOWTEST-333";
 const PUBLISHER: &str = "publisher-FLOWTEST-444";
 const ACCESS_TOKEN: &str = "ya29.access-token-FLOWTEST-555";
-const SECRETS: [&str; 5] = [
-    CLIENT_ID,
-    CLIENT_SECRET,
-    REFRESH_TOKEN,
-    PUBLISHER,
-    ACCESS_TOKEN,
+/// 出力に出てはいけない値（失敗メッセージには値でなく名前を出す）
+const SECRETS: [(&str, &str); 5] = [
+    ("client id", CLIENT_ID),
+    ("client secret", CLIENT_SECRET),
+    ("refresh token", REFRESH_TOKEN),
+    ("publisherId", PUBLISHER),
+    ("access token", ACCESS_TOKEN),
 ];
-
-fn no_browser(_: &DashboardBrowserOptions, _: &CancelToken) -> edictora::Result<DashboardBrowser> {
-    panic!("このテストでは Chrome を開いてはいけません");
-}
 
 // ───── 偽サーバー ─────
 
@@ -253,19 +249,16 @@ fn assert_clean(label: &str, out: &str, err: &str) {
     for entry in std::fs::read_dir(log_dir()).into_iter().flatten().flatten() {
         logs.push_str(&std::fs::read_to_string(entry.path()).unwrap_or_default());
     }
-    for secret in SECRETS {
+    for (name, secret) in SECRETS {
         assert!(
             !out.contains(secret),
-            "{label}: 標準出力に {secret} が出ている:\n{out}"
+            "{label}: 標準出力に {name} が出ている:\n{out}"
         );
         assert!(
             !err.contains(secret),
-            "{label}: 標準エラーに {secret} が出ている:\n{err}"
+            "{label}: 標準エラーに {name} が出ている:\n{err}"
         );
-        assert!(
-            !logs.contains(secret),
-            "{label}: ログに {secret} が出ている"
-        );
+        assert!(!logs.contains(secret), "{label}: ログに {name} が出ている");
     }
 }
 
@@ -360,12 +353,19 @@ mod authentication {
             api.header("authorization"),
             Some(format!("Bearer {ACCESS_TOKEN}"))
         );
-        for secret in [CLIENT_SECRET, REFRESH_TOKEN, CLIENT_ID] {
+        for (name, secret) in [
+            ("client secret", CLIENT_SECRET),
+            ("refresh token", REFRESH_TOKEN),
+            ("client id", CLIENT_ID),
+        ] {
             assert!(
                 !api.path.contains(secret) && !api.body_text().contains(secret),
-                "{secret}"
+                "API 側の URL・本文に {name} が出ている"
             );
-            assert!(!api.headers.join("\n").contains(secret), "{secret}");
+            assert!(
+                !api.headers.join("\n").contains(secret),
+                "API 側のヘッダーに {name} が出ている"
+            );
         }
     }
 

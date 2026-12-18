@@ -6,14 +6,9 @@
 
 mod common;
 
-use common::{ITEM_A as ITEM, test_paths, work_dir};
+use common::{ITEM_A as ITEM, no_browser, test_paths, work_dir};
 use edictora::cancel::CancelToken;
 use edictora::cli::{BrowserOpener, CliApp};
-use edictora::dashboard::browser::{DashboardBrowser, DashboardBrowserOptions};
-
-fn no_browser(_: &DashboardBrowserOptions, _: &CancelToken) -> edictora::Result<DashboardBrowser> {
-    panic!("このテストでは Chrome を開いてはいけません");
-}
 
 /// CliApp を実行し、(終了コード, 標準出力, 標準エラー) を返す
 fn run(args: &[&str]) -> (i32, String, String) {

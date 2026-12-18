@@ -14,20 +14,15 @@ mod common;
 use std::cell::RefCell;
 use std::path::Path;
 
-use common::{test_paths, work_dir};
+use common::{no_browser, test_paths, work_dir};
 use edictora::Error;
 use edictora::cancel::CancelToken;
-use edictora::cli::args::{CliCommandKind, parse};
 use edictora::cli::{BrowserOpener, CliApp, UpdateRunner};
 use edictora::dashboard::browser::{DashboardBrowser, DashboardBrowserOptions};
 use edictora::update::UpdateOutcome;
 use edictora::update::lock::{LockFile, is_held_by_another};
 use edictora::update::source::UpdateSource;
 use edictora::update::version::Version;
-
-fn no_browser(_: &DashboardBrowserOptions, _: &CancelToken) -> edictora::Result<DashboardBrowser> {
-    panic!("update では Chrome を開いてはいけません");
-}
 
 /// CliApp を実行し、(終了コード, 標準出力, 標準エラー) を返す
 fn run(
@@ -76,45 +71,7 @@ fn v(s: &str) -> Version {
     Version::parse(s).unwrap()
 }
 
-mod parse_update {
-    use super::*;
-
-    #[test]
-    fn updateはUpdateコマンド() {
-        assert_eq!(parse(&["update"]).unwrap().kind, CliCommandKind::Update);
-    }
-
-    #[test]
-    fn コマンド名は大文字小文字を区別しない() {
-        assert_eq!(parse(&["UPDATE"]).unwrap().kind, CliCommandKind::Update);
-    }
-
-    #[test]
-    fn 知らないオプションは使い方の誤り() {
-        assert!(matches!(parse(&["update", "--yes"]), Err(Error::Usage(_))));
-    }
-
-    #[test]
-    fn 設定ファイルの指定は取らない() {
-        assert!(matches!(
-            parse(&["update", "--config", "c.json"]),
-            Err(Error::Usage(_))
-        ));
-    }
-
-    #[test]
-    fn 余分な引数は使い方の誤り() {
-        assert!(matches!(parse(&["update", "x"]), Err(Error::Usage(_))));
-    }
-
-    #[test]
-    fn helpはどこにあっても使い方() {
-        assert_eq!(
-            parse(&["update", "--help"]).unwrap().kind,
-            CliCommandKind::Help
-        );
-    }
-}
+// `update` の引数の解釈（`cli::args::parse`）のテストは、関数と同じファイルの `src/cli/args.rs` の `mod tests` にある。
 
 mod run_update_command {
     use super::*;

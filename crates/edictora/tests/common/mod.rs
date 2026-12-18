@@ -11,6 +11,16 @@ use std::path::{Path, PathBuf};
 
 use edictora::Error;
 use edictora::app_paths::AppPaths;
+use edictora::cancel::CancelToken;
+use edictora::dashboard::browser::{DashboardBrowser, DashboardBrowserOptions};
+
+/// Chrome を開いてはいけないテストで `BrowserOpener` として渡す関数（呼ばれたら失敗させる）
+pub fn no_browser(
+    _: &DashboardBrowserOptions,
+    _: &CancelToken,
+) -> edictora::Result<DashboardBrowser> {
+    panic!("このテストでは Chrome を開いてはいけません");
+}
 
 /// テスト用の作業フォルダー（固定名。中のファイルは毎回書き直す）
 pub fn work_dir(name: &str) -> PathBuf {

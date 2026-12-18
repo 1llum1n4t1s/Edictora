@@ -21,21 +21,16 @@ use std::sync::{Arc, Mutex, Once};
 use std::thread;
 use std::time::Duration;
 
-use common::{png_bytes, test_paths, work_dir};
+use common::{no_browser, png_bytes, test_paths, work_dir};
 use edictora::amo_api::{AmoApiSetup, AmoEndpoints, AmoEnv};
 use edictora::cancel::CancelToken;
 use edictora::cli::{BrowserOpener, CliApp};
-use edictora::dashboard::browser::{DashboardBrowser, DashboardBrowserOptions};
 use serde_json::{Value, json};
 
 // ───── 架空の認証情報（偽サーバーにだけ通じる値。出力に出てはいけない） ─────
 
 const ISSUER: &str = "user:900001:FLOWTEST";
 const SECRET: &str = "flowtest-secret-0123456789abcdef0123456789abcdef";
-
-fn no_browser(_: &DashboardBrowserOptions, _: &CancelToken) -> edictora::Result<DashboardBrowser> {
-    panic!("このテストでは Chrome を開いてはいけません");
-}
 
 // ───── 偽サーバー ─────
 
@@ -471,10 +466,14 @@ fn assert_clean(label: &str, out: &str, err: &str) {
         logs.push_str(&std::fs::read_to_string(entry.path()).unwrap_or_default());
     }
     for (name, text) in [("標準出力", out), ("標準エラー", err), ("ログ", &logs)] {
-        for secret in [ISSUER, SECRET, "eyJ"] {
+        for (secret_name, secret) in [
+            ("JWT issuer", ISSUER),
+            ("JWT secret", SECRET),
+            ("JWT の先頭 (eyJ)", "eyJ"),
+        ] {
             assert!(
                 !text.contains(secret),
-                "{label}: {name}に {secret} が出ている:\n{text}"
+                "{label}: {name}に {secret_name} が出ている:\n{text}"
             );
         }
     }
@@ -671,6 +670,31 @@ mod diff_and_pull {
 
         assert_eq!(r.code, 1, "{}", r.err);
         assert!(r.out.contains("404") || r.err.contains("404"));
+    }
+
+    #[test]
+    fn 読み取りが途中で切断されたら1で何も書かない() {
+        // 読み取り（GET）の通信失敗は何も変えていないので確定した失敗（書き込みの切断は 6）
+        for (label, rest) in [
+            ("diff", vec!["diff"]),
+            ("push", vec!["push", "--item", ADDON, "--yes"]),
+        ] {
+            let shared = store(base_addon());
+            let fake = Fake::start(amo_handler(shared.clone(), |r| {
+                (r.method == "GET").then_some(Reply::Drop)
+            }));
+
+            let r = amo(
+                &format!("amo-flow-get-drop-{label}"),
+                &fake,
+                &name_config("New Name"),
+                &rest,
+            );
+
+            assert_eq!(r.code, 1, "{label}: {}", r.err);
+            assert!(fake.writes().is_empty(), "{label}");
+            assert_eq!(current_name(&shared), "Old Name", "{label}");
+        }
     }
 
     #[test]

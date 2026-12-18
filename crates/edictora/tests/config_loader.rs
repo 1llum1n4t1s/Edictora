@@ -1040,8 +1040,9 @@ mod load {
 mod build_expected {
     use super::*;
 
-    fn expected_item() -> edictora::listing::ExpectedItem {
-        let ctx = Ctx::new("config-build");
+    /// `name` は呼ぶテストごとに別にする（同じフォルダーの本文ファイルを並列のテストが書き直さないため）
+    fn expected_item(name: &str) -> edictora::listing::ExpectedItem {
+        let ctx = Ctx::new(name);
         let config = ctx
             .parse(&format!(
                 r#"{{ "items": [ {{ "itemId": "{ITEM_B}", "baseDir": "repo", "locales": {{
@@ -1065,17 +1066,25 @@ mod build_expected {
 
     #[test]
     fn 区間を指定した日本語の説明() {
-        assert_eq!(description(&expected_item(), "ja"), "本文です");
+        assert_eq!(
+            description(&expected_item("config-build-ja"), "ja"),
+            "本文です"
+        );
     }
 
     #[test]
     fn 区間を指定しない英語の説明はファイル全体() {
-        assert_eq!(description(&expected_item(), "en"), "全体の説明");
+        assert_eq!(
+            description(&expected_item("config-build-en"), "en"),
+            "全体の説明"
+        );
     }
 
     #[test]
     fn ロケールで絞り込める() {
-        let only_en = expected_item().filter_locales(&["en".to_string()]).unwrap();
+        let only_en = expected_item("config-build-filter")
+            .filter_locales(&["en".to_string()])
+            .unwrap();
         let codes: Vec<&str> = only_en.locales.iter().map(|l| l.code.as_str()).collect();
         assert_eq!(codes, vec!["en"]);
     }
@@ -1083,7 +1092,7 @@ mod build_expected {
     #[test]
     fn 設定に無いロケールでの絞り込みは誤り() {
         assert!(matches!(
-            expected_item().filter_locales(&["fr".to_string()]),
+            expected_item("config-build-filter-unknown").filter_locales(&["fr".to_string()]),
             Err(Error::Config(_))
         ));
     }
