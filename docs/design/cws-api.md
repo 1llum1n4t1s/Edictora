@@ -18,7 +18,7 @@
 | `outcome.rs` | upload の成否判定（`uploadState`・`itemError`）、status の要約、エラーの助言 |
 | `redact.rs` | 秘密値の伏せ字（`SecretRedactor`） |
 | `actions.rs` | action ごとの手順と、結果から終了コード・出力を決める部分 |
-| `mod.rs` | `CwsClient`（トークン付きの GET / POST）と、`main` が作って渡す `CwsApiSetup` |
+| `mod.rs` | `CwsClient`（トークン付きの GET / POST）、通信の失敗を分類して送る `send_api`（トークン取得・AMO も共有）、`main` が作って渡す `CwsApiSetup` |
 
 引数の解釈は `cli/api_args.rs`（形式の誤りは通信の前に終了コード 2）、実行と出力の整形は `cli/api.rs`。
 

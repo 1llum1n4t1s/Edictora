@@ -33,7 +33,7 @@ EdictoraのWindows配布物は、Rust版CLI `edictora.exe` と自動更新用の
 
 ## アプリのリリース
 
-通常のリリースは、`/vava` が版を上げた main へ軽量タグ `v<version>` を付けて push すると、そのタグの push で GitHub Actions の Release ワークフローが自動で起動し、承認待ちなしで `scripts/release-local.ps1` が実行されます（Secrets は Environment `release` から渡します。workflow が vpk 1.2.161 を導入します）。手動起動（`workflow_dispatch`）は、同じタグを指定した再実行にだけ使います。ブランチを指定した実行は、`guard` ジョブと Environment `release` の tag ポリシーが拒否します。`guard` ジョブは Secrets なしで、タグであること・軽量タグで同じ commit を指すこと・main の祖先であること・`Cargo.toml` の版とタグの一致を確かめます。GitHub Release は作りません。
+通常のリリースは、`/vava` が版を上げた main へ軽量タグ `v<version>` を付けて push すると、そのタグの push で GitHub Actions の Release ワークフローが自動で起動し、承認待ちなしで `scripts/release-local.ps1` が実行されます（Secrets は Environment `release` から渡します。vpk は `scripts/release-local.ps1` が NuGet の最新安定版を解決して導入します）。手動起動（`workflow_dispatch`）は、同じタグを指定した再実行にだけ使います。ブランチを指定した実行は、`guard` ジョブと Environment `release` の tag ポリシーが拒否します。`guard` ジョブは Secrets なしで、タグであること・軽量タグで同じ commit を指すこと・main の祖先であること・`Cargo.toml` の版とタグの一致を確かめます。GitHub Release は作りません。
 
 ```powershell
 gh workflow run release.yml --repo 1llum1n4t1s/Edictora --ref v<version>

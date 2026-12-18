@@ -3,7 +3,7 @@
 [アーキテクチャ](architecture.md)の補足。リポジトリとモジュールの構成。
 
 ```
-Cargo.toml / rust-toolchain.toml … ワークスペース（edition 2024・Rust 1.100.1・resolver 3）。版は [workspace.package] の version
+Cargo.toml / rust-toolchain.toml … ワークスペース（edition 2024・Rust は `rust-toolchain.toml` の channel・resolver 3）。版は [workspace.package] の version
 crates/edictora/
 ├─ src/
 │  ├─ main.rs / lib.rs
@@ -18,11 +18,11 @@ crates/edictora/
 │  │                    mod.rs の trait `EditorPage`（共通）/ `ListingPage`（テキストと審査送信）/ `ImagePage`（画像。審査送信なし）/ `PrivacyPage`（プライバシー。審査送信なし）が手順と画面操作の境目
 │  ├─ net/winhttp.rs  … WinHTTP の FFI（GET・DELETE と、メモリ上の本文を 1 回で送る POST・PATCH、multipart/form-data の組み立て。応答はメモリかファイルへ受ける）。自動更新・画像の原本の取得・CWS API・AMO API が使う
 │  ├─ cws_api/        … Chrome Web Store API v2（`edictora api`。Chrome は使わない）: endpoints.rs（接続先）/ auth.rs（環境変数とトークン）/ query.rs / outcome.rs（upload の判定・status の要約）/ redact.rs（伏せ字）/ actions.rs（action ごとの手順）/ mod.rs（`CwsClient`・`CwsApiSetup`）
-│  ├─ amo_api/        … AMO API v5（`edictora amo`。Chrome は使わない）: endpoints.rs（接続先・画像の取得先）/ auth.rs（環境変数）/ jwt.rs / client.rs（`AmoClient`）/ mod.rs（`AmoApiSetup`）
+│  ├─ amo_api/        … AMO API v5（`edictora amo`。Chrome は使わない）: endpoints.rs（接続先・画像の取得先）/ auth.rs（環境変数）/ jwt.rs / client.rs（`AmoClient`）/ mod.rs（再エクスポート。`AmoApiSetup` の定義は auth.rs）
 │  ├─ amo/            … Firefox アドオンの掲載情報の手順: snapshot.rs（API 応答の解釈）/ expected.rs（設定から期待値）/ compare.rs / plain_body.rs（Markdown の欄の平文との変換）/ gate.rs（書き込み可否）/ patch.rs（PATCH 本文）/ screenshots.rs（作成・削除の計画）/ services.rs（pull・diff・push）
 │  ├─ update/         … 自動更新: locate.rs / manifest.rs（sq.version）/ feed.rs / version.rs（SemVer）/ source.rs（配信元）
 │  │                    download.rs（ダウンロードと検証）/ hash.rs（CNG）/ lock.rs / apply.rs（Update.exe の起動）
-│  ├─ install/        … Velopack のフック（hooks.rs）と HKCU の Run・PATH（registry.rs）/ Claude Code・Codex への MCP 自動登録・解除（connect.rs）
+│  ├─ install/        … Velopack のフック（hooks.rs）と HKCU の Run・PATH（registry.rs）/ Claude Code・Codex への MCP 自動登録・解除（connect.rs・toolport.rs）
 │  ├─ updater_main.rs … 更新用 exe（edictora-updater.exe、windows_subsystem = "windows"）の入口
 │  ├─ services.rs     … pull・diff・push・submit の手順と中止判断
 │  ├─ cli/            … args.rs（引数解析）/ mod.rs（実行と終了コード）/ diff_formatter.rs / relogin.rs / api_args.rs（`api` の引数解析）/ api.rs（`api` の実行と出力）/ amo_args.rs・amo.rs（`amo` の引数解析・実行と出力）
@@ -35,5 +35,5 @@ crates/edictora/
 page-scripts/         … ページ内で評価する TypeScript（src/edictora.ts）→ Bun で dist/edictora.js を生成してコミット
 scripts/              … リリース用 PowerShell（release-local.ps1 / Sigilune.Common.ps1 / R2 配信）
 tests/R2Transfer/     … R2 転送スクリプトの検証（CI の ci.yml が Run.ps1 を実行）
-.github/workflows/    … ci.yml（検査・テスト）/ codeql.yml / release.yml（署名付きリリース）
+.github/workflows/    … ci.yml（検査・テスト）/ codeql.yml / dependabot-auto-merge.yml（Dependabot PR の自動マージ）/ release.yml（署名付きリリース）
 ```

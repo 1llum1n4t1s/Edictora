@@ -20,7 +20,7 @@ Firefox アドオン（addons.mozilla.org = AMO）の掲載情報を、各リポ
 |---|---|
 | `amo_api/endpoints.rs` | 接続先（本番の固定値と 127.0.0.1 の 2 通りだけ）・画像の原本の接続先（`image_target`。固定ホストの https だけ） |
 | `amo_api/auth.rs` / `jwt.rs` | 環境変数の検査と JWT の作成（要求ごとに新しい `jti`、有効期限は短く） |
-| `amo_api/client.rs` | `AmoClient`（JWT 付きの GET / 書き込み、JWT なしの画像取得） |
+| `amo_api/client.rs` | `AmoClient`（JWT 付きの GET / 書き込み、JWT なしの画像取得）。GET・書き込みの通信失敗の分類は `cws_api::send_api` を使う |
 | `amo/snapshot.rs` | `GET addons/addon/<id>/` と `eula_policy/` の応答の解釈 |
 | `amo/expected.rs` | 設定から期待値（正本ファイルの読み出しを含む）を作る |
 | `amo/compare.rs` | 欄・ロケールごとの比較と差分（画像は画素ダイジェスト） |
