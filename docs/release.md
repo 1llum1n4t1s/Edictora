@@ -60,7 +60,7 @@ if ($LASTEXITCODE -eq 0) { pwsh -NoProfile -File scripts/release-local.ps1 -Skip
 5. `vpk pack` でパッケージを作る。署名は `--signTemplate`（`sigilune sign --replace {{file}}`）で1ファイルずつ行い、vpk の一時物は `local-release/temp/` に閉じる（`--signParallel 1` も付けるが、単一ファイル用テンプレートでは vpk が無視し、もともと1ファイルずつ呼ぶ）
 6. 固定名の Setup.exe と Portable.zip の版付きコピーを作り、`releases.win.json` が今回の版の full nupkg を指すことを確認
 7. Setup.exe（固定名・版付き）と、nupkg・Portable.zip の中の全exe（`edictora.exe`・`edictora-updater.exe`・`Update.exe`／`Squirrel.exe`・実行スタブ）のAuthenticode署名を、署名者CNとタイムスタンプまで検証（成果物は `local-release/artifacts/`）
-8. 公開済みの `releases.win.json`（Cloudflare の R2 REST API で読む）の最大の Full の版が今回の版より新しければ、何も置かずに止まる（`-AllowOlder` で許可。`-SkipUpload` では行わない。下記「旧版の再配信の防止」）
+8. 公開済みの `releases.win.json`（Cloudflare の R2 REST API で読む）の最大の Full の版が今回の版より新しければ、何も置かずに止まる（`-AllowOlder` で許可。`-SkipUpload` では行わない。下記「旧版の再配信の防止」）。署名の前（手順3の後、`cargo metadata` の版で）にも先行して同じ判定を行い、旧版のタグを署名より前に落とす
 9. R2へupload: nupkg → 版付き Setup / Portable → 固定名 Setup / Portable → `assets.win.json` → `RELEASES` → `releases.win.json`（フィードを最後に置き換え、未uploadのnupkgをクライアントが取りに行く時間を作らない）
 10. 固定名ファイルとフィードのCloudflareキャッシュをpurge
 11. 古い版付きファイルをR2から削除し、旧版のnupkgは墓石に置き換える（既定。下記）
@@ -80,7 +80,12 @@ pwsh scripts/release-local.ps1 -KeepOldVersions
 - **版の新旧の判定（今後のタグ）**: 最初のuploadより前に、公開済みの `releases.win.json` の最大の Full の版を数値で今回の版と比べ、公開済みのほうが新しければ何も置かずに失敗します。公開済みのフィードが無い（404。初回配信）か、解釈できないときは警告つきで続行します。取得に失敗した（404 と 200 以外の応答や通信失敗）ときは、版を確かめられないので何も置かずに止まります。意図したロールバックだけ、手動起動の `allow_older`（ローカルは `-AllowOlder`）で許可します。
 - **墓石（既存のタグ）**: 旧タグの再実行で動くのは「そのタグ時点の」スクリプトなので、main の判定は既存のタグには効きません。そこで、旧版の nupkg のキーを0バイトの墓石にします。旧タグのスクリプトは nupkg を最初に、`immutable` でuploadするため、墓石があると照合（サイズ・SHA の不一致）で、固定名とフィードへ進む前に失敗します。墓石は `releases.win.json` が参照しません。
 
-清掃済みの旧版へ `allow_older` でロールバックしても、その版の nupkg は墓石なので、upload の照合で止まります（設計どおり）。ロールバックが本当に必要なときは、その版の墓石を確認したうえで手動で消してから実行してください（ロールバック配信では清掃が動かないため、墓石の再設置は、その版が再び旧版になった後の清掃で行われます）。
+`allow_older` でロールバックしても、次の理由で upload の照合（既存と内容が違えば失敗）で止まります（設計どおり）。
+
+- 清掃済みの旧版（墓石）: その版の nupkg は0バイトの墓石です。
+- 保持範囲内の旧版（実体あり。例: 直前の版）: 署名のたびに nupkg の中身が変わるため、nupkg と版付き Setup / Portable の照合で止まります。
+
+ロールバックが本当に必要なときは、対象の版付きキー（`Edictora-<版>-full.nupkg`・`-win-Setup.exe`・`-win-Portable.zip`。墓石の版は nupkg だけ）が実際にその版のものであることを確かめたうえで手動で消してから実行してください（消した版の実体は再配信するもので、他の版・固定名・フィードは消しません）。ロールバック配信でも清掃は動きますが、今回の版が保持対象の直近2版に入らないため throw して中止し、何も触りません（CI では `::warning::`）。墓石の再設置は、その版が再び旧版になった後の清掃で行われます。
 
 ## page-scripts の生成物
 

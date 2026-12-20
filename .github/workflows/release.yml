@@ -15,7 +15,8 @@ name: Release
 #   Environment "release" は tag ポリシー v[0-9]*.[0-9]*.[0-9]* だけを許可する。GitHub Release は作らない。
 #   公開済みの releases.win.json より古い版のタグ (旧版の再実行・古い run の Re-run) は、最初の upload より前に
 #   release-local.ps1 が拒否する。意図したロールバックだけ、手動起動の allow_older (既定 false) で許す。
-#   清掃済みの旧版へのロールバックは、旧版の nupkg が 0 バイトの墓石のため、墓石を消すまで nupkg の照合で止まる (docs/release.md)。
+#   ロールバックは、清掃済みの旧版 (nupkg が 0 バイトの墓石) も保持範囲内の旧版 (署名のたびに nupkg の中身が変わる) も、
+#   upload の照合で止まる。対象の版付きキーを確かめて手動で消してから実行する (docs/release.md)。
 # - 秘密情報: Environment "release" の Secrets だけを使う
 #   (SIGILUNE_EMAIL / SIGILUNE_TOTP_URI / CLOUDFLARE_API_TOKEN)。
 # 手順の本体は scripts/release-local.ps1 で、ローカル実行と同じ処理を通す。

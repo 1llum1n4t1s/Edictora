@@ -11,7 +11,8 @@
 #   6. Setup.exe と、nupkg / Portable.zip の中の全 exe (edictora.exe・edictora-updater.exe・Update.exe・実行スタブ) の
 #      Authenticode 署名 (署名者 CN・タイムスタンプ) を検証する
 #   7. 公開済みの releases.<channel>.json の最大の Full の版が今回の版より新しければ、何も置かずに止まる
-#      (-AllowOlder で意図したロールバックだけ許す。-SkipUpload では行わない)
+#      (-AllowOlder で意図したロールバックだけ許す。-SkipUpload では行わない)。
+#      ビルド前 (cargo metadata の版) と upload 直前 (vpk が作ったフィードの版) の 2 回行う
 #   8. パッケージ類を先に、フィード (assets.*.json → RELEASES → releases.*.json) を最後に R2 へ upload する
 #   9. 固定 URL (フィード・固定名 Setup / Portable) の Cloudflare キャッシュを purge する
 #  10. 配信が済んだら (-SkipUpload でも -KeepOldVersions でもないとき)、直近 2 版より古い版付きファイルを R2 から消す
@@ -117,16 +118,36 @@ function Send-ReleaseR2Object {
 
 # 旧版の nupkg を 0 バイトの墓石に置き換える (清掃だけが使う)。-Immutable を付けないので、既存の object は
 # 取得した ETag の if-match 付きで上書きされ、同時に変わっていれば失敗する (DELETE してから PUT しない)。
-# Cache-Control は no-store (墓石を CDN・ブラウザーに残さない)。置いた後に 0 バイトであることを確かめる。
+# Cache-Control は no-store (墓石を CDN・ブラウザーに残さない)。
+# 置いた後の照合 (リモートの本文がサイズ 0・SHA 一致であること) は Publish-R2Object の VerifyRemote が行い、
+# 食い違えば throw する。戻り値の Size はローカルの空ファイルの大きさで常に 0 なので、ここでは確かめない。
 function Set-R2Tombstone {
     param([Parameter(Mandatory)][string]$Key)
     $emptyPath = Join-Path $WorkDir 'tombstone.empty'
     [System.IO.File]::WriteAllBytes($emptyPath, [byte[]]::new(0))
-    $result = Publish-R2Object -AccountId $AccountId -Bucket $Bucket -FilePath $emptyPath -Key $Key `
+    $null = Publish-R2Object -AccountId $AccountId -Bucket $Bucket -FilePath $emptyPath -Key $Key `
         -ApiToken $env:CLOUDFLARE_API_TOKEN -ContentType 'application/octet-stream' -CacheControl 'no-store'
-    if ($result.Size -ne 0) {
-        throw "墓石の置き換えを確認できませんでした: $Key"
+}
+
+# 公開済みの releases.<channel>.json を Cloudflare の R2 REST API で読み (公開 URL はキャッシュされ得るため使わない)、
+# 今回のフィード (JSON 文字列) の版と Assert-ReleaseNotOlder で比べる。公開済みが新しく -AllowOlder も無ければ throw する。
+# 404 (初回配信) 以外の取得失敗は、版を確かめられないので何も置かずに止める (再実行で直せる)。
+function Test-ReleaseNotOlderThanPublished {
+    param([Parameter(Mandatory)][string]$LocalManifestJson)
+    $publishedFeed = Invoke-WebRequest -Uri "$api/objects/releases.$VelopackChannel.json" -Headers $cloudflareHeaders `
+        -TimeoutSec 30 -MaximumRedirection 0 -SkipHttpErrorCheck
+    $status = [int]$publishedFeed.StatusCode
+    if ($status -eq 404) {
+        $publishedText = $null
     }
+    elseif ($status -eq 200) {
+        $publishedText = if ($publishedFeed.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($publishedFeed.Content) } else { [string]$publishedFeed.Content }
+    }
+    else {
+        throw "公開済みの releases.$VelopackChannel.json を取得できませんでした (HTTP $status)。版の新旧を確かめられないため、何も置かずに止めます"
+    }
+    $check = Assert-ReleaseNotOlder -LocalManifestJson $LocalManifestJson -PublishedManifestJson $publishedText -AllowOlder:$AllowOlder
+    Write-Host "  判定: $($check.Decision) (今回 $($check.Local) / 公開済み $(if ($check.Published) { $check.Published } else { 'なし・不明' }))"
 }
 
 $ErrorActionPreference = 'Stop'
@@ -422,6 +443,11 @@ if (-not $SkipUpload) {
     catch {
         throw "配信ドメインが DNS 解決できません: $BaseUrl"
     }
+
+    # 公開済みより古い版は、ビルドと署名の前に止める (今回の版は cargo metadata の版。vpk が作るフィードの版は後で
+    # 同じ版であることを確かめる)。ビルド後の判定 (upload 直前) も残す。
+    Write-Host '== 公開済みフィードとの版の比較 (ビルド前) ==' -ForegroundColor Cyan
+    Test-ReleaseNotOlderThanPublished -LocalManifestJson (@{ Assets = @(@{ Version = $Version; Type = 'Full' }) } | ConvertTo-Json -Depth 4 -Compress)
 }
 
 if (Test-Path -LiteralPath $WorkDir) {
@@ -547,23 +573,10 @@ if ($SkipUpload) {
 # そのまま進むと固定名の Setup / Portable と assets・RELEASES・releases が旧版で上書きされる (クライアントは
 # AllowVersionDowngrade=false なので、公開済みより古いフィードは更新を止めるだけで直せない)。
 # 公開済みのフィードは Cloudflare の R2 REST API で読む (公開 URL はキャッシュされ得るため使わない)。
+# ビルド前にも同じ判定を先行して行う (Test-ReleaseNotOlderThanPublished。署名の前に早く落とすため)。
+# こちらは upload 直前の最終判定で、ビルドと署名の間に公開済みが変わっていても止められる。
 Write-Host '== 公開済みフィードとの版の比較 ==' -ForegroundColor Cyan
-$publishedFeed = Invoke-WebRequest -Uri "$api/objects/releases.$VelopackChannel.json" -Headers $cloudflareHeaders `
-    -TimeoutSec 30 -MaximumRedirection 0 -SkipHttpErrorCheck
-$publishedFeedStatus = [int]$publishedFeed.StatusCode
-if ($publishedFeedStatus -eq 404) {
-    $publishedFeedText = $null
-}
-elseif ($publishedFeedStatus -eq 200) {
-    $publishedFeedText = if ($publishedFeed.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($publishedFeed.Content) } else { [string]$publishedFeed.Content }
-}
-else {
-    # 404 (初回配信) でも 200 でもない取得失敗は、版を確かめられないので何も置かずに止める (再実行で直せる)。
-    throw "公開済みの releases.$VelopackChannel.json を取得できませんでした (HTTP $publishedFeedStatus)。版の新旧を確かめられないため、何も置かずに止めます"
-}
-$versionCheck = Assert-ReleaseNotOlder -LocalManifestJson (Get-Content -LiteralPath $feedPath -Raw) `
-    -PublishedManifestJson $publishedFeedText -AllowOlder:$AllowOlder
-Write-Host "  判定: $($versionCheck.Decision) (今回 $($versionCheck.Local) / 公開済み $(if ($versionCheck.Published) { $versionCheck.Published } else { 'なし・不明' }))"
+Test-ReleaseNotOlderThanPublished -LocalManifestJson (Get-Content -LiteralPath $feedPath -Raw)
 
 # アップロード順:
 #   1. nupkg (フィードが指す本体)

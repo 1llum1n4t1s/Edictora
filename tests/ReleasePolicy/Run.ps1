@@ -64,8 +64,9 @@ Assert-That (@($plan.Delete).Count -eq 0) '墓石だけの版に削除の対象�
 $afterRun = $steady + @((New-Obj 'Edictora-1.0.24-full.nupkg' 0), (New-Obj 'Edictora-1.0.9-full.nupkg' 0))
 $plan = Get-Plan $afterRun
 Assert-That (@($plan.Delete).Count -eq 0 -and @($plan.Tombstone).Count -eq 0) '墓石の置き直しは冪等 (2 回目は何も選ばない)'
-# 墓石の版が一覧にあっても、保持バージョンは実体のある版で決まる。
-Assert-That (($plan.KeepVersions -join ',') -ceq '1.0.25,1.0.26') '墓石があっても保持バージョンは変わらない'
+# 墓石の版も版の一覧 ($allVersions) には入るが、墓石は旧版なので、直近 2 版の保持バージョンには影響しない。
+Assert-That (($plan.KeepVersions -join ',') -ceq '1.0.25,1.0.26') '墓石は旧版なので保持バージョンに影響しない'
+Assert-That ($plan.AllVersionCount -eq 4) '墓石の版も版の数には数える (1.0.9 / 1.0.24 / 1.0.25 / 1.0.26)'
 
 # サイズが分からない nupkg は墓石とみなさない (置き直しは害がない)。
 $plan = Get-Plan ($steady + @((New-Obj 'Edictora-1.0.24-full.nupkg' $null)))
@@ -125,8 +126,11 @@ $paramNames = @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePa
 Assert-That ($paramNames -contains 'AllowOlder') 'release-local.ps1 が -AllowOlder を持つ'
 $text = $ast.Extent.Text
 $skipReturn = $text.IndexOf('-SkipUpload 指定のため公開せず終了します')
-$guard = $text.IndexOf('Assert-ReleaseNotOlder -LocalManifestJson')
+$guard = $text.IndexOf('Test-ReleaseNotOlderThanPublished -LocalManifestJson (Get-Content')
 $firstSend = $text.IndexOf('Send-R2Object -File $file')
 Assert-That ($skipReturn -ge 0 -and $guard -gt $skipReturn -and $firstSend -gt $guard) '版の新旧の判定は -SkipUpload の終了の後・最初の upload の前'
+$earlyGuard = $text.IndexOf('Test-ReleaseNotOlderThanPublished -LocalManifestJson (@{')
+$build = $text.IndexOf('== cargo build: $Runtime ==')
+Assert-That ($earlyGuard -ge 0 -and $build -gt $earlyGuard) '版の新旧の先行判定はビルド (と署名) の前'
 
 "ReleasePolicy: PASS; total checks=$script:checks"
