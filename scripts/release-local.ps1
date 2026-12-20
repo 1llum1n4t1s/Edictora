@@ -89,6 +89,33 @@ function Test-ImmutableReleaseFile {
     return $File.Extension -eq '.nupkg' -or $File.Name -match '\d+\.\d+\.\d+'
 }
 
+# 古い版の清掃で消す R2 キーを選ぶ (副作用なし)。対象は版付きの既知 3 形式
+# (Edictora-<x.y.z>-full.nupkg / -win-Setup.exe / -win-Portable.zip) だけで、固定名・フィード・その他のキーは対象外。
+# $Keep (今回 upload したファイルとフィードが参照するファイル) は必ず残す。
+# 今回の版が直近 N 版に入らないときは、何かがおかしいので throw して何も選ばない。
+function Get-R2CleanupPlan {
+    param(
+        [Parameter(Mandatory)][string[]]$Keys,
+        [Parameter(Mandatory)][hashtable]$Keep,
+        [Parameter(Mandatory)][string]$CurrentVersion,
+        [Parameter(Mandatory)][string]$PackId,
+        [Parameter(Mandatory)][string]$Channel,
+        [int]$KeepVersionCount = 2
+    )
+    $pattern = '^' + [regex]::Escape($PackId) + '-(\d+\.\d+\.\d+)-(full\.nupkg|' + [regex]::Escape($Channel) + '-Setup\.exe|' + [regex]::Escape($Channel) + '-Portable\.zip)$'
+    $versioned = @($Keys | ForEach-Object {
+        $m = [regex]::Match($_, $pattern)
+        if ($m.Success) { [pscustomobject]@{ Key = $_; Version = $m.Groups[1].Value } }
+    })
+    $allVersions = @($versioned | ForEach-Object { $_.Version } | Sort-Object -Property { [version]$_ } -Unique)
+    $keepVersions = @($allVersions | Select-Object -Last $KeepVersionCount)
+    if ($keepVersions -notcontains $CurrentVersion) {
+        throw "今回の版 $CurrentVersion が保持対象 ($($keepVersions -join ', ')) に入りません"
+    }
+    $delete = @($versioned | Where-Object { -not $Keep.ContainsKey($_.Key) -and $keepVersions -notcontains $_.Version } | ForEach-Object { $_.Key })
+    return [pscustomobject]@{ KeepVersions = $keepVersions; AllVersionCount = $allVersions.Count; Delete = $delete }
+}
+
 function Send-ReleaseR2Object {
     param([Parameter(Mandatory)][System.IO.FileInfo]$File)
     $immutable = Test-ImmutableReleaseFile -File $File
@@ -567,83 +594,71 @@ if ($purgeUrls.Count -gt 0) {
 
 if (-not $KeepOldVersions) {
     Write-Host '== 古い版のクリーンアップ ==' -ForegroundColor Cyan
-    # ここへ来るのは、アップロードが全て成功し (失敗すれば上で止まる)、フィードを読めた後だけ。
-    # 今回 upload したファイルと、今回のフィード (releases.*.json) が参照するファイルは必ず保持する
-    # (フィードが指す nupkg を消すと自動更新が壊れる)。
-    $keep = @{}
-    foreach ($file in $allFiles) {
-        $keep[$file.Name] = $true
-    }
-    foreach ($manifest in @($feedFiles | Where-Object { $_.Name -like 'releases.*.json' })) {
-        $manifestAssets = @((Get-Content -LiteralPath $manifest.FullName -Raw | ConvertFrom-Json).Assets)
-        # フィードの形式が不正 (参照するファイルが無い・FileName が無い) なら、何も消さずに止める。
-        if ($manifestAssets.Count -eq 0 -or @($manifestAssets | Where-Object { -not $_.FileName }).Count -gt 0) {
-            throw "$($manifest.Name) の形式が不正なため cleanup を中止します"
+    try {
+        # ここへ来るのは、アップロードが全て成功した後だけ (失敗すれば上で止まる)。
+        # 今回 upload したファイルと、今回のフィード (releases.*.json) が参照するファイルは必ず保持する
+        # (フィードが指す nupkg を消すと自動更新が壊れる)。
+        $keep = @{}
+        foreach ($file in $allFiles) {
+            $keep[$file.Name] = $true
         }
-        foreach ($asset in $manifestAssets) {
-            $keep[[string]$asset.FileName] = $true
+        foreach ($manifest in @($feedFiles | Where-Object { $_.Name -like 'releases.*.json' })) {
+            $manifestAssets = @((Get-Content -LiteralPath $manifest.FullName -Raw | ConvertFrom-Json).Assets)
+            # フィードの形式が不正 (参照するファイルが無い・FileName が無い) なら、何も消さずに止める。
+            if ($manifestAssets.Count -eq 0 -or @($manifestAssets | Where-Object { -not $_.FileName }).Count -gt 0) {
+                throw "$($manifest.Name) の形式が不正です"
+            }
+            foreach ($asset in $manifestAssets) {
+                $keep[[string]$asset.FileName] = $true
+            }
         }
-    }
-    if ($keep.Count -eq 0) {
-        throw '保持対象が空のため cleanup を中止します'
-    }
-
-    $api = "https://api.cloudflare.com/client/v4/accounts/$AccountId/r2/buckets/$([uri]::EscapeDataString($Bucket))"
-    $allKeys = [System.Collections.Generic.List[string]]::new()
-    $cursor = ''
-    while ($true) {
-        $uri = "$api/objects?per_page=1000" + $(if ($cursor) { "&cursor=$([uri]::EscapeDataString($cursor))" })
-        $response = Invoke-RestMethod -Uri $uri -Headers $cloudflareHeaders -TimeoutSec 30 -MaximumRedirection 0
-        foreach ($object in @($response.result)) {
-            $allKeys.Add($object.key)
+        if ($keep.Count -eq 0) {
+            throw '保持対象が空です'
         }
 
-        # 全件 1 ページに収まると result_info が省略される (StrictMode 下では直接参照が throw)。
-        $info = $response.PSObject.Properties['result_info']
-        if (-not $info -or -not $info.Value) { break }
-        $isTruncated = $info.Value.PSObject.Properties['is_truncated']
-        if (-not $isTruncated -or -not $isTruncated.Value) { break }
-        $cursorProperty = $info.Value.PSObject.Properties['cursor']
-        $cursor = if ($cursorProperty) { $cursorProperty.Value } else { '' }
-        if (-not $cursor) { break }
-    }
+        $api = "https://api.cloudflare.com/client/v4/accounts/$AccountId/r2/buckets/$([uri]::EscapeDataString($Bucket))"
+        $allKeys = [System.Collections.Generic.List[string]]::new()
+        $cursor = ''
+        while ($true) {
+            $uri = "$api/objects?per_page=1000" + $(if ($cursor) { "&cursor=$([uri]::EscapeDataString($cursor))" })
+            $response = Invoke-RestMethod -Uri $uri -Headers $cloudflareHeaders -TimeoutSec 30 -MaximumRedirection 0
+            foreach ($object in @($response.result)) {
+                $allKeys.Add($object.key)
+            }
 
-    # 全プロジェクト共通の保持ポリシー: 直近 2 バージョン。
-    # 固定ファイル名 (Edictora-win-Setup.exe・Edictora-win-Portable.zip・フィード) はバージョン文字列を含まないので
-    # 対象外 = 毎リリース上書きで保持。
-    $KeepVersionCount = 2
-    $versionPattern = '(\d+\.\d+\.\d+)'
-    $allVersions = @(
-        $allKeys | ForEach-Object {
-            $m = [regex]::Match($_, $versionPattern)
-            if ($m.Success) { $m.Groups[1].Value }
-        } | Sort-Object -Property { [version]$_ } -Unique
-    )
-    $keepVersions = @($allVersions | Select-Object -Last $KeepVersionCount)
-    # 今回の版が保持対象に入っていなければ (R2 に今回より新しい版が 2 つ以上ある等)、何かがおかしいので消さずに止める。
-    if ($keepVersions -notcontains $Version) {
-        throw "今回の版 $Version が保持対象 ($($keepVersions -join ', ')) に入らないため cleanup を中止します"
-    }
-    Write-Host "  保持バージョン: $($keepVersions -join ', ') (全 $($allVersions.Count) 世代)"
-
-    $deleteCandidates = @($allKeys | Where-Object {
-        # 今回 upload したファイルとフィードが参照するファイルは絶対保持
-        if ($keep.ContainsKey($_)) { return $false }
-        # 固定ファイル名はバージョン文字列を含まない = 毎リリース上書きなので保持
-        $m = [regex]::Match($_, $versionPattern)
-        if (-not $m.Success) { return $false }
-        return $keepVersions -notcontains $m.Groups[1].Value
-    })
-    if ($deleteCandidates.Count -eq 0) {
-        Write-Host '  ✅ 削除対象なし'
-    }
-    else {
-        Write-Host "  削除対象: $($deleteCandidates.Count) 件"
-        foreach ($key in $deleteCandidates) {
-            $encodedKey = [uri]::EscapeDataString($key)
-            Invoke-RestMethod -Method Delete -Uri "$api/objects/$encodedKey" -Headers $cloudflareHeaders -TimeoutSec 30 -MaximumRedirection 0 | Out-Null
-            Write-Host "  🗑️  $key"
+            # 全件 1 ページに収まると result_info が省略される (StrictMode 下では直接参照が throw)。
+            $info = $response.PSObject.Properties['result_info']
+            if (-not $info -or -not $info.Value) { break }
+            $isTruncated = $info.Value.PSObject.Properties['is_truncated']
+            if (-not $isTruncated -or -not $isTruncated.Value) { break }
+            $cursorProperty = $info.Value.PSObject.Properties['cursor']
+            $cursor = if ($cursorProperty) { $cursorProperty.Value } else { '' }
+            if (-not $cursor) { break }
         }
+
+        # 全プロジェクト共通の保持ポリシー: 直近 2 バージョン。
+        # 対象は版付きの既知 3 形式だけ。固定ファイル名・フィード・その他のキーは対象外 (毎リリース上書きで保持)。
+        $plan = Get-R2CleanupPlan -Keys $allKeys -Keep $keep -CurrentVersion $Version -PackId $PackId -Channel $VelopackChannel
+        Write-Host "  保持バージョン: $($plan.KeepVersions -join ', ') (全 $($plan.AllVersionCount) 世代)"
+
+        $deleteCandidates = @($plan.Delete)
+        if ($deleteCandidates.Count -eq 0) {
+            Write-Host '  ✅ 削除対象なし'
+        }
+        else {
+            Write-Host "  削除対象: $($deleteCandidates.Count) 件"
+            foreach ($key in $deleteCandidates) {
+                $encodedKey = [uri]::EscapeDataString($key)
+                Invoke-RestMethod -Method Delete -Uri "$api/objects/$encodedKey" -Headers $cloudflareHeaders -TimeoutSec 30 -MaximumRedirection 0 | Out-Null
+                Write-Host "  🗑️  $key"
+            }
+        }
+    }
+    catch {
+        # 配信 (アップロード・フィード差し替え・purge) は完了している。清掃の失敗でリリースを失敗にしない。
+        # 判定できない・消せないときは警告にとどめ、それ以上は消さない (次回のリリースで再度試す)。
+        $cleanupMessage = "R2 の配信は完了しましたが、古い版の清掃を中止しました: $($_.Exception.Message)"
+        if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::warning::$cleanupMessage" } else { Write-Warning $cleanupMessage }
     }
 }
 else {

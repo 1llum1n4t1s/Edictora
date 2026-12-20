@@ -65,7 +65,7 @@ if ($LASTEXITCODE -eq 0) { pwsh -NoProfile -File scripts/release-local.ps1 -Skip
 
 版付きファイルとnupkgは `immutable` でuploadするため、R2にある同名のobjectは上書きしません。同じ版を作り直すと署名のタイムスタンプで中身が変わり、upload後の照合で止まります。途中で失敗した版を出し直すときは、版を上げるか、その版のobjectを手動で消してから実行してください（フィードは最後にuploadするので、途中で止まっても利用者には前の版が見えたままです）。
 
-R2上の古い版付きファイルは、R2の無料枠（10 GB）に収めるため、配信が全て成功した後に既定で削除します（`-SkipUpload` では実行しません）。直近2版（今回の版を含む）と固定名ファイル、今回の `releases.win.json` が参照するファイルを残し、それより古い版付きファイル（nupkg・Setup・Portable）を消します。アップロードの失敗・フィードの形式不正・今回の版が保持対象に入らない場合は、何も消さずに止まります。残したいときだけ次を使います。
+R2上の古い版付きファイルは、R2の無料枠（10 GB）に収めるため、配信が全て成功した後に既定で削除します（`-SkipUpload` では実行しません）。直近2版（今回の版を含む）と固定名ファイル、今回の `releases.win.json` が参照するファイルを残し、それより古い版付きファイル（nupkg・Setup・Portable）を消します。削除対象は `Edictora-<版>-full.nupkg`・`Edictora-<版>-win-Setup.exe`・`Edictora-<版>-win-Portable.zip` の3形式だけで、それ以外のキーは消しません。アップロードが失敗した場合は清掃まで進みません。一覧取得・削除の失敗、フィードの形式不正、今回の版が保持対象に入らない場合は、警告を出して何も消さず（途中で失敗したときはそれ以上消さず）、配信は成功のままです。残したいときだけ次を使います。
 
 ```powershell
 pwsh scripts/release-local.ps1 -KeepOldVersions
