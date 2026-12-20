@@ -10,10 +10,13 @@
 #      署名は vpk の --signTemplate から Sigilune を 1 ファイルずつ呼ぶ (--signParallel 1)
 #   6. Setup.exe と、nupkg / Portable.zip の中の全 exe (edictora.exe・edictora-updater.exe・Update.exe・実行スタブ) の
 #      Authenticode 署名 (署名者 CN・タイムスタンプ) を検証する
-#   7. パッケージ類を先に、フィード (assets.*.json → RELEASES → releases.*.json) を最後に R2 へ upload する
-#   8. 固定 URL (フィード・固定名 Setup / Portable) の Cloudflare キャッシュを purge する
-#   9. 配信が済んだら (-SkipUpload でも -KeepOldVersions でもないとき)、直近 2 版より古い版付きファイルを R2 から消す
-#      (今回のフィードが参照するファイルは必ず残す。R2 の無料枠 10 GB に収めるため既定で行う)
+#   7. 公開済みの releases.<channel>.json の最大の Full の版が今回の版より新しければ、何も置かずに止まる
+#      (-AllowOlder で意図したロールバックだけ許す。-SkipUpload では行わない)
+#   8. パッケージ類を先に、フィード (assets.*.json → RELEASES → releases.*.json) を最後に R2 へ upload する
+#   9. 固定 URL (フィード・固定名 Setup / Portable) の Cloudflare キャッシュを purge する
+#  10. 配信が済んだら (-SkipUpload でも -KeepOldVersions でもないとき)、直近 2 版より古い版付きファイルを R2 から消す
+#      (今回のフィードが参照するファイルは必ず残す。R2 の無料枠 10 GB に収めるため既定で行う)。
+#      旧版の nupkg は消さずに 0 バイトの墓石へ置き換え、旧版のタグの再実行を nupkg の照合で止める
 #
 # 署名は Sigilune (Certum SimplySign のクラウド鍵を signtool /dlib で使う CLI) で行う。
 # 通常のリリースは GitHub Actions の .github/workflows/release.yml (タグ v<version> の push で起動・Environment "release") が
@@ -40,11 +43,14 @@
 #   pwsh scripts/release-local.ps1
 #   pwsh scripts/release-local.ps1 -SkipUpload
 #   pwsh scripts/release-local.ps1 -KeepOldVersions   (古い版を R2 から消さない)
+#   pwsh scripts/release-local.ps1 -AllowOlder        (公開済みより古い版を意図して配信する)
 
 [CmdletBinding()]
 param(
     [switch]$SkipUpload,
-    [switch]$KeepOldVersions
+    [switch]$KeepOldVersions,
+    # 公開済みより古い版の配信 (意図したロールバック) を許す。既定では、最初の upload より前に拒否する。
+    [switch]$AllowOlder
 )
 
 
@@ -83,38 +89,17 @@ function Remove-LocalWorkItem {
 
 # 版付きファイル・nupkg は不変 (immutable)、固定名ファイルとフィードは毎回再検証させる。
 # immutable で置いた object は R2Transfer が上書きせず、既存と内容が違えば検証で止まる
-# (同じ版を作り直して再配信しようとすると、署名のタイムスタンプが変わるため止まる。版を上げるか、手動で古い object を消す)。
+# (同じ版を作り直して再配信しようとすると、署名のタイムスタンプが変わるため止まる。版を上げる)。
+# 清掃で消した旧版の nupkg は、0 バイトの墓石 (同じキー) に置き換えて残す。旧版のタグの再実行が、この照合で固定名・フィードへ
+# 進む前に止まるための防御なので、墓石や旧版の nupkg を手動で消さない (消すと旧版の再配信が通る)。
 function Test-ImmutableReleaseFile {
     param([Parameter(Mandatory)][System.IO.FileInfo]$File)
     return $File.Extension -eq '.nupkg' -or $File.Name -match '\d+\.\d+\.\d+'
 }
 
-# 古い版の清掃で消す R2 キーを選ぶ (副作用なし)。対象は版付きの既知 3 形式
-# (Edictora-<x.y.z>-full.nupkg / -win-Setup.exe / -win-Portable.zip) だけで、固定名・フィード・その他のキーは対象外。
-# $Keep (今回 upload したファイルとフィードが参照するファイル) は必ず残す。
-# 今回の版が直近 N 版に入らないときは、何かがおかしいので throw して何も選ばない。
-function Get-R2CleanupPlan {
-    param(
-        [Parameter(Mandatory)][string[]]$Keys,
-        [Parameter(Mandatory)][hashtable]$Keep,
-        [Parameter(Mandatory)][string]$CurrentVersion,
-        [Parameter(Mandatory)][string]$PackId,
-        [Parameter(Mandatory)][string]$Channel,
-        [int]$KeepVersionCount = 2
-    )
-    $pattern = '^' + [regex]::Escape($PackId) + '-(\d+\.\d+\.\d+)-(full\.nupkg|' + [regex]::Escape($Channel) + '-Setup\.exe|' + [regex]::Escape($Channel) + '-Portable\.zip)$'
-    $versioned = @($Keys | ForEach-Object {
-        $m = [regex]::Match($_, $pattern)
-        if ($m.Success) { [pscustomobject]@{ Key = $_; Version = $m.Groups[1].Value } }
-    })
-    $allVersions = @($versioned | ForEach-Object { $_.Version } | Sort-Object -Property { [version]$_ } -Unique)
-    $keepVersions = @($allVersions | Select-Object -Last $KeepVersionCount)
-    if ($keepVersions -notcontains $CurrentVersion) {
-        throw "今回の版 $CurrentVersion が保持対象 ($($keepVersions -join ', ')) に入りません"
-    }
-    $delete = @($versioned | Where-Object { -not $Keep.ContainsKey($_.Key) -and $keepVersions -notcontains $_.Version } | ForEach-Object { $_.Key })
-    return [pscustomobject]@{ KeepVersions = $keepVersions; AllVersionCount = $allVersions.Count; Delete = $delete }
-}
+# 清掃で消す・墓石に置き換える R2 キーの選定 (Get-R2CleanupPlan) と、公開済みフィードとの版の新旧の判定
+# (Assert-ReleaseNotOlder) は、副作用のない判定として別ファイルに置き、tests/ReleasePolicy/Run.ps1 が検証する。
+. (Join-Path $PSScriptRoot 'ReleasePolicy.Common.ps1')
 
 function Send-ReleaseR2Object {
     param([Parameter(Mandatory)][System.IO.FileInfo]$File)
@@ -128,6 +113,20 @@ function Send-ReleaseR2Object {
     }
     $null = Publish-R2Object -AccountId $AccountId -Bucket $Bucket -FilePath $File.FullName `
         -ApiToken $env:CLOUDFLARE_API_TOKEN -ContentType $contentType -CacheControl $cacheControl -Immutable:$immutable
+}
+
+# 旧版の nupkg を 0 バイトの墓石に置き換える (清掃だけが使う)。-Immutable を付けないので、既存の object は
+# 取得した ETag の if-match 付きで上書きされ、同時に変わっていれば失敗する (DELETE してから PUT しない)。
+# Cache-Control は no-store (墓石を CDN・ブラウザーに残さない)。置いた後に 0 バイトであることを確かめる。
+function Set-R2Tombstone {
+    param([Parameter(Mandatory)][string]$Key)
+    $emptyPath = Join-Path $WorkDir 'tombstone.empty'
+    [System.IO.File]::WriteAllBytes($emptyPath, [byte[]]::new(0))
+    $result = Publish-R2Object -AccountId $AccountId -Bucket $Bucket -FilePath $emptyPath -Key $Key `
+        -ApiToken $env:CLOUDFLARE_API_TOKEN -ContentType 'application/octet-stream' -CacheControl 'no-store'
+    if ($result.Size -ne 0) {
+        throw "墓石の置き換えを確認できませんでした: $Key"
+    }
 }
 
 $ErrorActionPreference = 'Stop'
@@ -381,6 +380,7 @@ $SignTemplate = "`"$Sigilune`" sign --replace {{file}}"
 
 $cloudflareHeaders = $null
 $zoneId = $null
+$api = $null
 if (-not $SkipUpload) {
     # CI では Environment "release" の Secret が環境変数で渡る。ローカルは secrets.json から必要なキーだけ読む。
     if (-not $env:CLOUDFLARE_API_TOKEN) {
@@ -397,9 +397,11 @@ if (-not $SkipUpload) {
     }
     $env:CLOUDFLARE_ACCOUNT_ID = $AccountId
     $cloudflareHeaders = @{ Authorization = "Bearer $($env:CLOUDFLARE_API_TOKEN)" }
+    # Cloudflare の R2 REST API (object の取得・一覧・削除)。
+    $api = "https://api.cloudflare.com/client/v4/accounts/$AccountId/r2/buckets/$([uri]::EscapeDataString($Bucket))"
 
     # upload 前に bucket と zone 権限を確認し、途中まで公開された状態を防ぐ。
-    $bucketResponse = Invoke-RestMethod -Uri "https://api.cloudflare.com/client/v4/accounts/$AccountId/r2/buckets/$([uri]::EscapeDataString($Bucket))" `
+    $bucketResponse = Invoke-RestMethod -Uri $api `
         -Headers $cloudflareHeaders -TimeoutSec 30 -MaximumRedirection 0
     if (-not $bucketResponse.success -or $bucketResponse.result.name -cne $Bucket) {
         throw "Cloudflare R2 bucket '$Bucket' を確認できませんでした"
@@ -540,6 +542,29 @@ if ($SkipUpload) {
     return
 }
 
+# 公開済みフィードより古い版は、最初の upload より前に止める。
+# 清掃で旧版の成果物を消したあとは、旧版のタグを再実行しても nupkg の照合 (immutable) が新規作成として通ることがあり、
+# そのまま進むと固定名の Setup / Portable と assets・RELEASES・releases が旧版で上書きされる (クライアントは
+# AllowVersionDowngrade=false なので、公開済みより古いフィードは更新を止めるだけで直せない)。
+# 公開済みのフィードは Cloudflare の R2 REST API で読む (公開 URL はキャッシュされ得るため使わない)。
+Write-Host '== 公開済みフィードとの版の比較 ==' -ForegroundColor Cyan
+$publishedFeed = Invoke-WebRequest -Uri "$api/objects/releases.$VelopackChannel.json" -Headers $cloudflareHeaders `
+    -TimeoutSec 30 -MaximumRedirection 0 -SkipHttpErrorCheck
+$publishedFeedStatus = [int]$publishedFeed.StatusCode
+if ($publishedFeedStatus -eq 404) {
+    $publishedFeedText = $null
+}
+elseif ($publishedFeedStatus -eq 200) {
+    $publishedFeedText = if ($publishedFeed.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($publishedFeed.Content) } else { [string]$publishedFeed.Content }
+}
+else {
+    # 404 (初回配信) でも 200 でもない取得失敗は、版を確かめられないので何も置かずに止める (再実行で直せる)。
+    throw "公開済みの releases.$VelopackChannel.json を取得できませんでした (HTTP $publishedFeedStatus)。版の新旧を確かめられないため、何も置かずに止めます"
+}
+$versionCheck = Assert-ReleaseNotOlder -LocalManifestJson (Get-Content -LiteralPath $feedPath -Raw) `
+    -PublishedManifestJson $publishedFeedText -AllowOlder:$AllowOlder
+Write-Host "  判定: $($versionCheck.Decision) (今回 $($versionCheck.Local) / 公開済み $(if ($versionCheck.Published) { $versionCheck.Published } else { 'なし・不明' }))"
+
 # アップロード順:
 #   1. nupkg (フィードが指す本体)
 #   2. 版付き Setup / Portable
@@ -616,14 +641,17 @@ if (-not $KeepOldVersions) {
             throw '保持対象が空です'
         }
 
-        $api = "https://api.cloudflare.com/client/v4/accounts/$AccountId/r2/buckets/$([uri]::EscapeDataString($Bucket))"
-        $allKeys = [System.Collections.Generic.List[string]]::new()
+        $allObjects = [System.Collections.Generic.List[object]]::new()
         $cursor = ''
         while ($true) {
             $uri = "$api/objects?per_page=1000" + $(if ($cursor) { "&cursor=$([uri]::EscapeDataString($cursor))" })
             $response = Invoke-RestMethod -Uri $uri -Headers $cloudflareHeaders -TimeoutSec 30 -MaximumRedirection 0
             foreach ($object in @($response.result)) {
-                $allKeys.Add($object.key)
+                # size が無い・数値でない object は、墓石ではないとみなす ($null)。
+                $sizeProperty = $object.PSObject.Properties['size']
+                $parsedSize = [long]0
+                $size = if ($sizeProperty -and $null -ne $sizeProperty.Value -and [long]::TryParse([string]$sizeProperty.Value, [ref]$parsedSize)) { $parsedSize } else { $null }
+                $allObjects.Add([pscustomobject]@{ Key = [string]$object.key; Size = $size })
             }
 
             # 全件 1 ページに収まると result_info が省略される (StrictMode 下では直接参照が throw)。
@@ -638,8 +666,19 @@ if (-not $KeepOldVersions) {
 
         # 全プロジェクト共通の保持ポリシー: 直近 2 バージョン。
         # 対象は版付きの既知 3 形式だけ。固定ファイル名・フィード・その他のキーは対象外 (毎リリース上書きで保持)。
-        $plan = Get-R2CleanupPlan -Keys $allKeys -Keep $keep -CurrentVersion $Version -PackId $PackId -Channel $VelopackChannel
+        $plan = Get-R2CleanupPlan -Objects $allObjects.ToArray() -Keep $keep -CurrentVersion $Version -PackId $PackId -Channel $VelopackChannel
         Write-Host "  保持バージョン: $($plan.KeepVersions -join ', ') (全 $($plan.AllVersionCount) 世代)"
+
+        # 旧版の nupkg は消さず、同じキーを 0 バイトの墓石に置き換える (キーが無い瞬間を作らない)。
+        # 旧版のタグの再実行が、nupkg の照合で固定名・フィードへ進む前に止まるようにするため。
+        $tombstoneCandidates = @($plan.Tombstone)
+        if ($tombstoneCandidates.Count -gt 0) {
+            Write-Host "  墓石へ置き換える旧版の nupkg: $($tombstoneCandidates.Count) 件"
+            foreach ($key in $tombstoneCandidates) {
+                Set-R2Tombstone -Key $key
+                Write-Host "  🪦  $key"
+            }
+        }
 
         $deleteCandidates = @($plan.Delete)
         if ($deleteCandidates.Count -eq 0) {

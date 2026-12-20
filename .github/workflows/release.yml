@@ -13,6 +13,9 @@ name: Release
 #   手動実行 (workflow_dispatch) は、同じタグを指定した再実行にだけ使う (gh workflow run release.yml --ref v<x.y.z>)。
 #   guard ジョブが、タグであること・厳密な版タグの形・軽量タグで同じ commit・既定ブランチの祖先・版ファイルとの一致を確かめる。
 #   Environment "release" は tag ポリシー v[0-9]*.[0-9]*.[0-9]* だけを許可する。GitHub Release は作らない。
+#   公開済みの releases.win.json より古い版のタグ (旧版の再実行・古い run の Re-run) は、最初の upload より前に
+#   release-local.ps1 が拒否する。意図したロールバックだけ、手動起動の allow_older (既定 false) で許す。
+#   清掃済みの旧版へのロールバックは、旧版の nupkg が 0 バイトの墓石のため、墓石を消すまで nupkg の照合で止まる (docs/release.md)。
 # - 秘密情報: Environment "release" の Secrets だけを使う
 #   (SIGILUNE_EMAIL / SIGILUNE_TOTP_URI / CLOUDFLARE_API_TOKEN)。
 # 手順の本体は scripts/release-local.ps1 で、ローカル実行と同じ処理を通す。
@@ -28,6 +31,10 @@ on:
         default: false
       keep_old_versions:
         description: '配信後に直近 2 版より古い版付きファイル (nupkg・Setup・Portable) を R2 から削除しない (既定は削除する。release-local.ps1 -KeepOldVersions)'
+        type: boolean
+        default: false
+      allow_older:
+        description: '公開済みより古い版の配信 (意図したロールバック) を許す。既定では最初の upload より前に拒否する (release-local.ps1 -AllowOlder)'
         type: boolean
         default: false
 
@@ -110,10 +117,13 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           SKIP_UPLOAD: ${{ inputs.skip_upload }}
           KEEP_OLD_VERSIONS: ${{ inputs.keep_old_versions }}
+          ALLOW_OLDER: ${{ inputs.allow_older }}
         run: |
           $arguments = @{}
           if ($env:SKIP_UPLOAD -eq 'true') { $arguments.SkipUpload = $true }
           if ($env:KEEP_OLD_VERSIONS -eq 'true') { $arguments.KeepOldVersions = $true }
+          # 公開済みより古い版は、手動起動の allow_older が true のときだけ配信する (既定は最初の upload より前に拒否)。
+          if ($env:ALLOW_OLDER -eq 'true') { $arguments.AllowOlder = $true }
           try {
             & ./scripts/release-local.ps1 @arguments
           } finally {

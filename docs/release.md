@@ -38,6 +38,7 @@ EdictoraのWindows配布物は、Rust版CLI `edictora.exe` と自動更新用の
 ```powershell
 gh workflow run release.yml --repo 1llum1n4t1s/Edictora --ref v<version>
 # 公開せずに確認: -f skip_upload=true / 古い版を R2 に残す: -f keep_old_versions=true
+# 公開済みより古い版を意図して配信する（ロールバック）: -f allow_older=true（既定は拒否。下記「旧版の再配信の防止」）
 ```
 
 ローカルでも同じスクリプトを実行できます。前提は、Sigiluneを `sigilune setup` で登録済みであることと、`rust-toolchain.toml` の toolchain と MSVC リンカー（Visual Studio C++ Build Tools）、`dotnet`（vpk を dotnet tool として使うため）が使えることです。スクリプトは vpk の最新安定版（プレリリースを除く）を NuGet から解決し、ローカルの版が違えば uninstall してから入れ替えます（CI も同じで、workflow では導入しません）。解決した版が Velopack SDK の約束の版（`$VelopackSdkVersion`、1.2.161）と違う場合は、SDK と `docs/design/velopack-sdk-contract.md` を最新安定版に合わせて確かめ直すまで停止します。公開せず、ビルド・パッケージ作成・署名だけを確認する場合:
@@ -59,17 +60,27 @@ if ($LASTEXITCODE -eq 0) { pwsh -NoProfile -File scripts/release-local.ps1 -Skip
 5. `vpk pack` でパッケージを作る。署名は `--signTemplate`（`sigilune sign --replace {{file}}`）で1ファイルずつ行い、vpk の一時物は `local-release/temp/` に閉じる（`--signParallel 1` も付けるが、単一ファイル用テンプレートでは vpk が無視し、もともと1ファイルずつ呼ぶ）
 6. 固定名の Setup.exe と Portable.zip の版付きコピーを作り、`releases.win.json` が今回の版の full nupkg を指すことを確認
 7. Setup.exe（固定名・版付き）と、nupkg・Portable.zip の中の全exe（`edictora.exe`・`edictora-updater.exe`・`Update.exe`／`Squirrel.exe`・実行スタブ）のAuthenticode署名を、署名者CNとタイムスタンプまで検証（成果物は `local-release/artifacts/`）
-8. R2へupload: nupkg → 版付き Setup / Portable → 固定名 Setup / Portable → `assets.win.json` → `RELEASES` → `releases.win.json`（フィードを最後に置き換え、未uploadのnupkgをクライアントが取りに行く時間を作らない）
-9. 固定名ファイルとフィードのCloudflareキャッシュをpurge
-10. 古い版付きファイルをR2から削除（既定。下記）
+8. 公開済みの `releases.win.json`（Cloudflare の R2 REST API で読む）の最大の Full の版が今回の版より新しければ、何も置かずに止まる（`-AllowOlder` で許可。`-SkipUpload` では行わない。下記「旧版の再配信の防止」）
+9. R2へupload: nupkg → 版付き Setup / Portable → 固定名 Setup / Portable → `assets.win.json` → `RELEASES` → `releases.win.json`（フィードを最後に置き換え、未uploadのnupkgをクライアントが取りに行く時間を作らない）
+10. 固定名ファイルとフィードのCloudflareキャッシュをpurge
+11. 古い版付きファイルをR2から削除し、旧版のnupkgは墓石に置き換える（既定。下記）
 
-版付きファイルとnupkgは `immutable` でuploadするため、R2にある同名のobjectは上書きしません。同じ版を作り直すと署名のタイムスタンプで中身が変わり、upload後の照合で止まります。途中で失敗した版を出し直すときは、版を上げるか、その版のobjectを手動で消してから実行してください（フィードは最後にuploadするので、途中で止まっても利用者には前の版が見えたままです）。
+版付きファイルとnupkgは `immutable` でuploadするため、R2にある同名のobjectは上書きしません。同じ版を作り直すと署名のタイムスタンプで中身が変わり、upload後の照合で止まります。途中で失敗した版を出し直すときは、版を上げてください（フィードは最後にuploadするので、途中で止まっても利用者には前の版が見えたままです）。旧版のnupkgや墓石（下記）は、意図したロールバックの手順（下記）以外では手動で消してはいけません。消すと旧版の再配信を止める防御が外れます。
 
-R2上の古い版付きファイルは、R2の無料枠（10 GB）に収めるため、配信が全て成功した後に既定で削除します（`-SkipUpload` では実行しません）。直近2版（今回の版を含む）と固定名ファイル、今回の `releases.win.json` が参照するファイルを残し、それより古い版付きファイル（nupkg・Setup・Portable）を消します。削除対象は `Edictora-<版>-full.nupkg`・`Edictora-<版>-win-Setup.exe`・`Edictora-<版>-win-Portable.zip` の3形式だけで、それ以外のキーは消しません。アップロードが失敗した場合は清掃まで進みません。一覧取得・削除の失敗、フィードの形式不正、今回の版が保持対象に入らない場合は、警告を出して何も消さず（途中で失敗したときはそれ以上消さず）、配信は成功のままです。残したいときだけ次を使います。
+R2上の古い版付きファイルは、R2の無料枠（10 GB）に収めるため、配信が全て成功した後に既定で整理します（`-SkipUpload` では実行しません）。直近2版（今回の版を含む）と固定名ファイル、今回の `releases.win.json` が参照するファイルを残し、それより古い版付きファイルのうち、Setup・Portable は削除し、nupkg は削除せず0バイトの**墓石**（同じキー、`Cache-Control: no-store`）に置き換えます（条件付きの上書きで、キーが無い瞬間を作りません。墓石は選び直さないので、何度実行しても同じ結果になります）。対象は `Edictora-<版>-full.nupkg`・`Edictora-<版>-win-Setup.exe`・`Edictora-<版>-win-Portable.zip` の3形式だけで、それ以外のキーは触りません。アップロードが失敗した場合は清掃まで進みません。一覧取得・置き換え・削除の失敗、フィードの形式不正、今回の版が保持対象に入らない場合は、警告を出して何も触らず（途中で失敗したときはそれ以上触らず）、配信は成功のままです。残したいときだけ次を使います。
 
 ```powershell
 pwsh scripts/release-local.ps1 -KeepOldVersions
 ```
+
+### 旧版の再配信の防止
+
+旧版の成果物を消すと、旧版のタグを再実行（古い run の Re-run を含む）したときに、nupkg のuploadが新規作成として通り、固定名の Setup / Portable と `assets.win.json`・`RELEASES`・`releases.win.json` が旧版で上書きされてしまいます（クライアントは `AllowVersionDowngrade=false` なので、公開済みのフィードが古くなると更新が止まるだけで、直せません）。次の二重の防御で止めます。
+
+- **版の新旧の判定（今後のタグ）**: 最初のuploadより前に、公開済みの `releases.win.json` の最大の Full の版を数値で今回の版と比べ、公開済みのほうが新しければ何も置かずに失敗します。公開済みのフィードが無い（404。初回配信）か、解釈できないときは警告つきで続行します。取得に失敗した（404 と 200 以外の応答や通信失敗）ときは、版を確かめられないので何も置かずに止まります。意図したロールバックだけ、手動起動の `allow_older`（ローカルは `-AllowOlder`）で許可します。
+- **墓石（既存のタグ）**: 旧タグの再実行で動くのは「そのタグ時点の」スクリプトなので、main の判定は既存のタグには効きません。そこで、旧版の nupkg のキーを0バイトの墓石にします。旧タグのスクリプトは nupkg を最初に、`immutable` でuploadするため、墓石があると照合（サイズ・SHA の不一致）で、固定名とフィードへ進む前に失敗します。墓石は `releases.win.json` が参照しません。
+
+清掃済みの旧版へ `allow_older` でロールバックしても、その版の nupkg は墓石なので、upload の照合で止まります（設計どおり）。ロールバックが本当に必要なときは、その版の墓石を確認したうえで手動で消してから実行してください（ロールバック配信では清掃が動かないため、墓石の再設置は、その版が再び旧版になった後の清掃で行われます）。
 
 ## page-scripts の生成物
 
