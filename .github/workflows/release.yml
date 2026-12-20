@@ -26,8 +26,8 @@ on:
         description: 'ビルド・パッケージ作成・署名だけ行い、R2 へ配信しない (成果物は Actions に残る)'
         type: boolean
         default: false
-      cleanup:
-        description: '配信後に直近 2 版より古い版付きファイル (nupkg・Setup・Portable) を R2 から削除する (release-local.ps1 -Cleanup)'
+      keep_old_versions:
+        description: '配信後に直近 2 版より古い版付きファイル (nupkg・Setup・Portable) を R2 から削除しない (既定は削除する。release-local.ps1 -KeepOldVersions)'
         type: boolean
         default: false
 
@@ -109,11 +109,11 @@ jobs:
           SIGILUNE_TOTP_URI: ${{ secrets.SIGILUNE_TOTP_URI }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           SKIP_UPLOAD: ${{ inputs.skip_upload }}
-          CLEANUP: ${{ inputs.cleanup }}
+          KEEP_OLD_VERSIONS: ${{ inputs.keep_old_versions }}
         run: |
           $arguments = @{}
           if ($env:SKIP_UPLOAD -eq 'true') { $arguments.SkipUpload = $true }
-          if ($env:CLEANUP -eq 'true') { $arguments.Cleanup = $true }
+          if ($env:KEEP_OLD_VERSIONS -eq 'true') { $arguments.KeepOldVersions = $true }
           try {
             & ./scripts/release-local.ps1 @arguments
           } finally {

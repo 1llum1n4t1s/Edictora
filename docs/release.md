@@ -37,7 +37,7 @@ EdictoraのWindows配布物は、Rust版CLI `edictora.exe` と自動更新用の
 
 ```powershell
 gh workflow run release.yml --repo 1llum1n4t1s/Edictora --ref v<version>
-# 公開せずに確認: -f skip_upload=true / 古い版の削除も行う: -f cleanup=true
+# 公開せずに確認: -f skip_upload=true / 古い版を R2 に残す: -f keep_old_versions=true
 ```
 
 ローカルでも同じスクリプトを実行できます。前提は、Sigiluneを `sigilune setup` で登録済みであることと、`rust-toolchain.toml` の toolchain と MSVC リンカー（Visual Studio C++ Build Tools）、`dotnet`（vpk を dotnet tool として使うため）が使えることです。スクリプトは vpk の最新安定版（プレリリースを除く）を NuGet から解決し、ローカルの版が違えば uninstall してから入れ替えます（CI も同じで、workflow では導入しません）。解決した版が Velopack SDK の約束の版（`$VelopackSdkVersion`、1.2.161）と違う場合は、SDK と `docs/design/velopack-sdk-contract.md` を最新安定版に合わせて確かめ直すまで停止します。公開せず、ビルド・パッケージ作成・署名だけを確認する場合:
@@ -61,13 +61,14 @@ if ($LASTEXITCODE -eq 0) { pwsh -NoProfile -File scripts/release-local.ps1 -Skip
 7. Setup.exe（固定名・版付き）と、nupkg・Portable.zip の中の全exe（`edictora.exe`・`edictora-updater.exe`・`Update.exe`／`Squirrel.exe`・実行スタブ）のAuthenticode署名を、署名者CNとタイムスタンプまで検証（成果物は `local-release/artifacts/`）
 8. R2へupload: nupkg → 版付き Setup / Portable → 固定名 Setup / Portable → `assets.win.json` → `RELEASES` → `releases.win.json`（フィードを最後に置き換え、未uploadのnupkgをクライアントが取りに行く時間を作らない）
 9. 固定名ファイルとフィードのCloudflareキャッシュをpurge
+10. 古い版付きファイルをR2から削除（既定。下記）
 
 版付きファイルとnupkgは `immutable` でuploadするため、R2にある同名のobjectは上書きしません。同じ版を作り直すと署名のタイムスタンプで中身が変わり、upload後の照合で止まります。途中で失敗した版を出し直すときは、版を上げるか、その版のobjectを手動で消してから実行してください（フィードは最後にuploadするので、途中で止まっても利用者には前の版が見えたままです）。
 
-R2上の古い版付きファイルは通常リリースでは削除しません。削除を明示する場合だけ、次を使います。直近2版（今回の版を含む）と固定名ファイル、今回の `releases.win.json` が参照するファイルを残し、それより古い版付きファイル（nupkg・Setup・Portable）を消します。今回の版が保持対象に入らない場合は何も消さずに止まります。
+R2上の古い版付きファイルは、R2の無料枠（10 GB）に収めるため、配信が全て成功した後に既定で削除します（`-SkipUpload` では実行しません）。直近2版（今回の版を含む）と固定名ファイル、今回の `releases.win.json` が参照するファイルを残し、それより古い版付きファイル（nupkg・Setup・Portable）を消します。アップロードの失敗・フィードの形式不正・今回の版が保持対象に入らない場合は、何も消さずに止まります。残したいときだけ次を使います。
 
 ```powershell
-pwsh scripts/release-local.ps1 -Cleanup
+pwsh scripts/release-local.ps1 -KeepOldVersions
 ```
 
 ## page-scripts の生成物

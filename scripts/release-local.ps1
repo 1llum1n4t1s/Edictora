@@ -12,7 +12,8 @@
 #      Authenticode 署名 (署名者 CN・タイムスタンプ) を検証する
 #   7. パッケージ類を先に、フィード (assets.*.json → RELEASES → releases.*.json) を最後に R2 へ upload する
 #   8. 固定 URL (フィード・固定名 Setup / Portable) の Cloudflare キャッシュを purge する
-#   9. -Cleanup のときだけ、直近 2 版より古い版付きファイルを R2 から消す (今回のフィードが参照するファイルは必ず残す)
+#   9. 配信が済んだら (-SkipUpload でも -KeepOldVersions でもないとき)、直近 2 版より古い版付きファイルを R2 から消す
+#      (今回のフィードが参照するファイルは必ず残す。R2 の無料枠 10 GB に収めるため既定で行う)
 #
 # 署名は Sigilune (Certum SimplySign のクラウド鍵を signtool /dlib で使う CLI) で行う。
 # 通常のリリースは GitHub Actions の .github/workflows/release.yml (タグ v<version> の push で起動・Environment "release") が
@@ -38,12 +39,12 @@
 # 使い方:
 #   pwsh scripts/release-local.ps1
 #   pwsh scripts/release-local.ps1 -SkipUpload
-#   pwsh scripts/release-local.ps1 -Cleanup
+#   pwsh scripts/release-local.ps1 -KeepOldVersions   (古い版を R2 から消さない)
 
 [CmdletBinding()]
 param(
     [switch]$SkipUpload,
-    [switch]$Cleanup
+    [switch]$KeepOldVersions
 )
 
 
@@ -114,10 +115,6 @@ if (-not $SkipUpload -and ([string]::IsNullOrWhiteSpace($Bucket) -or [string]::I
     # 署名ログインやビルドより前に止める (何も作らず・何も送らない)。
     # -SkipUpload (build・パッケージ作成・署名の確認だけ) は配布先を使わないので続行できる。
     throw '配布先が未設定です。scripts/release-local.ps1 の $Bucket と $BaseUrl を設定してから実行してください (確認だけなら -SkipUpload)。'
-}
-if ($Cleanup -and $SkipUpload) {
-    # -Cleanup は R2 の一覧取得と削除を伴う。ビルドや署名の前に矛盾した指定を止める。
-    throw '-Cleanup は R2 へ接続するため、-SkipUpload と同時には指定できません'
 }
 $AccountId = '10901bfadbf1005164774a7350082985'
 # 秘密情報の正本 (ローカル実行時だけ読む。CI は環境変数で渡す)。
@@ -568,8 +565,9 @@ if ($purgeUrls.Count -gt 0) {
     }
 }
 
-if ($Cleanup) {
+if (-not $KeepOldVersions) {
     Write-Host '== 古い版のクリーンアップ ==' -ForegroundColor Cyan
+    # ここへ来るのは、アップロードが全て成功し (失敗すれば上で止まる)、フィードを読めた後だけ。
     # 今回 upload したファイルと、今回のフィード (releases.*.json) が参照するファイルは必ず保持する
     # (フィードが指す nupkg を消すと自動更新が壊れる)。
     $keep = @{}
@@ -577,8 +575,13 @@ if ($Cleanup) {
         $keep[$file.Name] = $true
     }
     foreach ($manifest in @($feedFiles | Where-Object { $_.Name -like 'releases.*.json' })) {
-        foreach ($asset in @((Get-Content -LiteralPath $manifest.FullName -Raw | ConvertFrom-Json).Assets)) {
-            if ($asset.FileName) { $keep[[string]$asset.FileName] = $true }
+        $manifestAssets = @((Get-Content -LiteralPath $manifest.FullName -Raw | ConvertFrom-Json).Assets)
+        # フィードの形式が不正 (参照するファイルが無い・FileName が無い) なら、何も消さずに止める。
+        if ($manifestAssets.Count -eq 0 -or @($manifestAssets | Where-Object { -not $_.FileName }).Count -gt 0) {
+            throw "$($manifest.Name) の形式が不正なため cleanup を中止します"
+        }
+        foreach ($asset in $manifestAssets) {
+            $keep[[string]$asset.FileName] = $true
         }
     }
     if ($keep.Count -eq 0) {
@@ -645,7 +648,7 @@ if ($Cleanup) {
 }
 else {
     Write-Host '== cleanup ==' -ForegroundColor Cyan
-    Write-Host '  省略（古い版を消すリリースで -Cleanup を明示してください）'
+    Write-Host '  省略 (-KeepOldVersions が指定されています)'
 }
 
 Write-Host "`n🎉 リリース完了: v$Version → $BaseUrl" -ForegroundColor Green
