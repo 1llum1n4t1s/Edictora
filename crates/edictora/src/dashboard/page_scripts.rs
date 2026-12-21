@@ -46,6 +46,12 @@ pub mod kinds {
     /// 一覧（`[role=listbox]`）の選択肢（`[role=option]`）を、閉じていて見えないものも含めてすべて集める。
     /// 各要素の `label` は所属する一覧のラベル、`data_value` / `selected` / `group` / 枠の大きさは一覧のもの
     pub const LISTBOX_OPTION: &str = "listboxOption";
+    /// アイテムの一覧の行（`table tbody tr`）。`text` は行の先頭のリンクの中の名前、`data_value` はその href
+    pub const ITEM_ROW: &str = "itemRow";
+    /// ダイアログがちょうど 1 つのときの、その中の `input[type=file]`（非表示でも集める。`accept` つき）
+    pub const DIALOG_FILE_INPUT: &str = "dialogFileInput";
+    /// ページ本体のラジオ（ダイアログの外）。`label` は aria-labelledby の参照先の文字列、`checked` はチェックの状態
+    pub const RADIO: &str = "radio";
 }
 
 /// 文言を差し込んだ導入部（画面の言語ごとに 1 回だけ作る）

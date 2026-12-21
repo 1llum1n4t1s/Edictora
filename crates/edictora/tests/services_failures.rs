@@ -30,6 +30,9 @@ struct FakePage {
     fail_write: Option<Error>,
     fail_save: Option<Error>,
     fail_submit: Option<Error>,
+    /// 「言語」の指定欄の保存済みの値と、編集中の値（指定欄の無いアイテムでは読まれない）
+    saved_language: String,
+    editing_language: String,
 }
 
 impl FakePage {
@@ -43,6 +46,8 @@ impl FakePage {
             fail_write: None,
             fail_save: None,
             fail_submit: None,
+            saved_language: "ja".to_string(),
+            editing_language: String::new(),
         }
     }
 }
@@ -51,12 +56,14 @@ impl EditorPage for FakePage {
     fn open_item(&mut self, item_id: &str, _: &CancelToken) -> edictora::Result<()> {
         self.log.push(format!("open {item_id}"));
         self.editing = self.saved.clone();
+        self.editing_language = self.saved_language.clone();
         Ok(())
     }
 
     fn reload(&mut self, _: &CancelToken) -> edictora::Result<()> {
         self.log.push("reload".to_string());
         self.editing = self.saved.clone();
+        self.editing_language = self.saved_language.clone();
         Ok(())
     }
 
@@ -85,6 +92,7 @@ impl EditorPage for FakePage {
             return Err(e.clone());
         }
         self.saved = self.editing.clone();
+        self.saved_language = self.editing_language.clone();
         Ok(())
     }
 
@@ -125,6 +133,16 @@ impl ListingPage for FakePage {
         unreachable!("カテゴリを正本に書いていないので書かない")
     }
 
+    fn read_language(&mut self, _: &CancelToken) -> edictora::Result<String> {
+        Ok(self.editing_language.clone())
+    }
+
+    fn write_language(&mut self, value: &str, _: &CancelToken) -> edictora::Result<()> {
+        self.log.push(format!("write-language {value}"));
+        self.editing_language = value.to_string();
+        Ok(())
+    }
+
     fn submit_for_review(
         &mut self,
         confirm: &mut SubmitConfirm<'_>,
@@ -160,6 +178,8 @@ fn expected() -> ExpectedItem {
         item_id: ITEM.to_string(),
         display_name: "テスト".to_string(),
         category: None,
+        language: None,
+        visibility: None,
         locales: vec![ExpectedLocale::new("en", values)],
         images: None,
         privacy: None,
@@ -322,6 +342,53 @@ mod push {
             vec![format!("open {ITEM}"), "switch en".to_string()]
         );
         assert_eq!(page.saved, "New EN");
+    }
+}
+
+/// `language`（_locales の無いアイテムの「言語」欄）を正本に持つ push
+mod push_language {
+    use super::*;
+
+    fn push(page: &mut FakePage) -> edictora::Result<services::PushResult> {
+        let expected = ExpectedItem {
+            language: Some("en".to_string()),
+            ..expected()
+        };
+        services::push(page, &expected, &|_: &str| {}, &CancelToken::new())
+    }
+
+    #[test]
+    fn 言語の下書き保存に失敗したら掲載文を書かない() {
+        let mut page = FakePage::new();
+        page.fail_save = Some(Error::Dashboard("保存できません".to_string()));
+
+        let result = push(&mut page);
+
+        assert_eq!(result, Err(Error::Dashboard("保存できません".to_string())));
+        assert_eq!(
+            page.log,
+            vec![
+                format!("open {ITEM}"),
+                "write-language en".to_string(),
+                "save".to_string(),
+                format!("capture push-{ITEM}"),
+            ]
+        );
+    }
+
+    #[test]
+    fn 二度目は同じ値なので選び直さず保存もしない() {
+        let mut page = FakePage::new();
+        assert!(push(&mut page).unwrap().language_updated);
+        page.log.clear();
+
+        let second = push(&mut page).unwrap();
+
+        assert!(!second.language_updated);
+        assert_eq!(
+            page.log,
+            vec![format!("open {ITEM}"), "switch en".to_string()]
+        );
     }
 }
 

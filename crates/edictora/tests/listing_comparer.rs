@@ -30,6 +30,8 @@ fn expected() -> ExpectedItem {
         ],
         images: None,
         category: None,
+        language: None,
+        visibility: None,
         privacy: None,
     }
 }
@@ -41,6 +43,7 @@ fn snapshot(available: &[&str], locales: Vec<LocaleSnapshot>, error: Option<&str
         available_locales: available.iter().map(|s| s.to_string()).collect(),
         locales,
         category: None,
+        language: None,
         error: error.map(str::to_string),
     }
 }
@@ -492,6 +495,8 @@ mod build_expected {
                     ])
                 )],
                 category: None,
+                language: None,
+                visibility: None,
                 images: None,
                 privacy: None,
             }

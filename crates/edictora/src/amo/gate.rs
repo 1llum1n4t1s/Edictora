@@ -7,8 +7,10 @@ use super::snapshot::AddonSnapshot;
 /// 書き込みを許すアドオンの種類
 pub const WRITABLE_TYPES: &[&str] = &["extension"];
 
-/// 書き込みを許す審査の状態（`status`）。今は公開済み（`public`）だけで、審査中・未完成・下書きなどは止める
-pub const WRITABLE_STATUSES: &[&str] = &["public"];
+/// 書き込みを許す審査の状態（`status`）。公開済み（`public`）と、未公開の審査待ち（`nominated`）・未完成
+/// （`incomplete`）。後の 2 つは、新規作成の直後の掲載情報の書き込みと、審査前の修正を通すため。
+/// 拒否・無効化・削除などは止める
+pub const WRITABLE_STATUSES: &[&str] = &["public", "nominated", "incomplete"];
 
 /// 書き込みを止める理由
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,15 +66,9 @@ mod tests {
     }
 
     #[test]
-    fn 公開以外の状態はすべて止める() {
+    fn 許可していない状態はすべて止める() {
         for status in [
-            "nominated",
-            "incomplete",
-            "disabled",
-            "deleted",
-            "unlisted",
-            "approved",
-            "",
+            "rejected", "disabled", "deleted", "unlisted", "approved", "",
         ] {
             assert_eq!(
                 write_blocks(&snapshot("extension", status, false)),

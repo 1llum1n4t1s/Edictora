@@ -22,10 +22,11 @@
 - **pull**：從資訊主頁讀取目前的值（說明、官方 URL、首頁 URL 與支援 URL）。唯讀。
 - **diff**：顯示與您的來源檔案之間的差異。唯讀，也是預設指令。
 - **push**：只重寫有差異的欄位並**儲存為草稿**，然後重新載入頁面，將儲存的值與您的來源檔案核對。
-- **圖片**：如果設定中的項目寫了 `images`，`pull`、`diff`、`push` 也會處理商店圖片（商店圖示、截圖、小型宣傳圖塊、宣傳橫幅）。可用 `--only text|images|privacy` 與 `--image-scope all|global|localized` 縮小範圍。
+- **圖片**：如果設定中的項目寫了 `images`，`pull`、`diff`、`push` 也會處理商店圖片（商店圖示、截圖、小型宣傳圖塊、宣傳橫幅）。可用 `--only text|images|privacy|distribution` 與 `--image-scope all|global|localized` 縮小範圍。
 - **「隱私」分頁**：如果設定中的項目寫了 `privacy`，`pull`、`diff`、`push` 也會處理後台的「隱私」分頁（Privacy practices：單一用途說明、各權限的理由、資料使用揭露）。可用 `--only privacy` 縮小範圍。只儲存為草稿，不會送出審核。
 - **submit**：將一個項目提交審查。不會變更「審查通過後自動發布」的設定。
-- **amo**：不開啟 Chrome，透過 AMO API v5 對 Firefox 附加元件的商店資訊執行 `amo pull` / `amo diff` / `amo push`（寫入需要恰好一個 `--item` 與 `--yes`）。
+- **create**：從套件（ZIP）建立 CWS 新項目（草稿）（需要 `--package` 與 `--yes`，見[建立新項目](#建立新項目create)）。
+- **amo**：不開啟 Chrome，透過 AMO API v5 對 Firefox 附加元件的商店資訊執行 `amo pull` / `amo diff` / `amo push`，並以 `amo create` 建立新的附加元件（寫入需要恰好一個 `--item` 與 `--yes`）。
 - **api**：不開啟 Chrome，直接呼叫 Chrome Web Store API（上傳、發布、狀態、統計等；寫入操作需要 `--yes`）。
 - **login**：以專用設定檔開啟 Chrome，讓您自行登入 Google。
 - **update**：若有新版本，則下載並安裝。以 Setup 安裝 Edictora 時，還會在您登入 Windows 時自動執行；Portable 版可以用 `current\edictora.exe update` 手動更新。
@@ -114,6 +115,22 @@ Edictora 的訊息、差異輸出與說明文字提供九種語言：日文、�
 - 項目可以只有 `category` 而沒有 `locales`（僅管理類別）。
 - 僅在資訊主頁以日文顯示時可用（英文介面的文字尚未驗證）。
 
+#### 語言（沒有 `_locales` 的項目，選用）
+
+套件中沒有 `_locales` 時，商店資訊的語言在資訊主頁的「語言」欄位指定。在項目中寫入 `language`（`ja`、`en`、`en_US` 形式的選項值），即可讀取、比較並儲存為草稿。**不寫就不會更動。**
+
+```jsonc
+"language": "ja"
+```
+
+- 屬於 `--only text`，不受 `--locale` 篩選。寫 `locales` 時，只能寫與 `language` 相同的一種語言（`en_US` 對應 `en-US`）。
+- `push` 會先設定語言，再寫商店資訊。含 `_locales` 的項目不能指定（不寫任何內容並停止）。
+- 僅在資訊主頁以日文顯示時修改。
+
+#### 公開設定（選用）
+
+在項目中寫入 `visibility`（`public` 或 `unlisted`），即可讀取、比較「發布」分頁的公開設定並儲存為草稿。**不寫就不會更動。** 不處理價格與發布地區。不能指定 `private`（結束代碼 2）。可用 `--only distribution` 縮小範圍。僅在資訊主頁以日文顯示時可用。
+
 #### 商店圖片（選用）
 
 在項目中加入 `images` 即可管理商店圖片。與其他欄位相同，**沒有寫的鍵不會被觸碰**。路徑相對於 `baseDir`。
@@ -190,6 +207,17 @@ Chrome 會以專用設定檔開啟。請在其中登入 Google 並開啟開發�
 - 預設最多等待 10 分鐘。可使用 `--wait <minutes>` 設定 1 至 120 分鐘。
 - Edictora 絕不會處理您的密碼或驗證碼，這些都由您自行輸入。
 
+#### 建立新項目（`create`）
+
+```powershell
+edictora create --package build\extension.zip --yes
+```
+
+- 上傳 Manifest V3 套件（ZIP）建立草稿項目，並顯示新 ID 與後續步驟（在 `items[]` 中寫入 `itemId` → `push` → `submit`）。不會改寫設定檔。不能使用 `--item`、`--locale`、`--only`。
+- **草稿無法刪除，也無法復原。** 清單中已有同名項目或達到上限時，不建立任何項目並以結束代碼 4 停止。
+- 結束代碼 6 表示傳入檔案後無法確認是否已建立。**請勿重新執行 `create`**，在資訊主頁的清單中確認，如有草稿，將其 ID 寫入 `items[]`。
+- 僅在資訊主頁以日文顯示時可用。無法透過 MCP 使用。
+
 ### 3. 比較與更新
 
 ```powershell
@@ -206,9 +234,9 @@ edictora submit --item <id> --yes               # Submit one item for review
 | 1 | 執行階段錯誤（資訊主頁操作失敗、驗證不一致、同一 Chrome 設定檔正由另一個 edictora 使用等） |
 | 2 | 引數或組態無效，或 `api` 的 `CWS_*`、`amo` 的 `AMO_JWT_*` 環境變數缺少或無效（不會開啟 Chrome） |
 | 3 | 發現差異（`diff`，或未加 `--yes` 的 `push`） |
-| 4 | 寫入已中止（審查中，或無法判斷狀態；`amo` 中表示不是已公開且已啟用的擴充功能，請以 `amo diff` 確認） |
+| 4 | 寫入已中止（審查中，或無法判斷狀態；`amo` 中表示不是已啟用且狀態為已公開、待審查或未完成的擴充功能，請以 `amo diff` 確認；`amo create` 中表示已有相同 GUID；`create` 中表示已有同名項目或達到上限） |
 | 5 | 需要登入（自動等待登入未完成，或作業途中登入已過期；再次執行時，如有需要會開啟登入視窗） |
-| 6 | 結果未知或可能只部分生效（僅限 `api` 與 `amo` 的寫入；重試前先用 `api status` / `amo diff` 確認） |
+| 6 | 結果未知或可能只部分生效（`api`、`amo` 的寫入與 `create`；重試前先用 `api status` / `amo diff` / 資訊主頁的清單確認） |
 | 130 | 已中斷（Ctrl+C） |
 
 進度會輸出到標準錯誤，結果會輸出到標準輸出。
@@ -350,9 +378,10 @@ args = ["mcp"]
 - `name` 與 `summary` 可以寫字串，也可以寫與 `description` 相同的 `file` / `sectionStart` / `sectionEnd` 物件。`description` 與 `privacyPolicy` 視為純文字：Markdown 符號會跳脫後送出，因此照原樣顯示；被 AMO 轉成連結的 URL 仍判定為一致。
 - 驗證使用環境變數 `AMO_JWT_ISSUER` 與 `AMO_JWT_SECRET`（AMO 的 API 金鑰）。端點無法變更。缺少或無效時，會在送出任何要求之前以結束代碼 2 停止。JWT 每個要求產生一次，取得圖片時不會附帶。
 - `pull` 與 `diff` 只顯示。`diff` 有差異時結束代碼為 3，有無法比較的欄位（例如以其他尺寸提供的圖示）時為 1。
-- `push` 必須恰好指定 1 個 `--item` 並加上 `--yes`，一律先讀取並比較，且只寫入已公開且未被停用的擴充功能（否則結束代碼 4）。順序：各欄位 → 隱私權政策 → 螢幕截圖（建立 → 排序 → 刪除多餘的）→ 圖示，寫入後重新讀取確認。**寫入 AMO 可能不經審核而立即公開。**
+- `push` 必須恰好指定 1 個 `--item` 並加上 `--yes`，一律先讀取並比較，且只寫入狀態為已公開、待審查或未完成且未被停用的擴充功能（否則結束代碼 4）。順序：各欄位 → 隱私權政策 → 螢幕截圖（建立 → 排序 → 刪除多餘的）→ 圖示，寫入後重新讀取確認。**寫入 AMO 可能不經審核而立即公開。**
 - 結束代碼 6（結果不明或僅部分生效）時，請先以 `edictora amo diff` 確認再重試。寫入不會自動重試。
-- 尚未在真實的 AMO API 上驗證（例如刪除預覽圖、圖片主機、圖示縮放）。
+- `amo create --item <guid> --package <檔案> --license <slug> [--source <壓縮檔>] --yes` 會建立上架（listed）的新附加元件（同時將第一個版本送審），再像 `push` 一樣寫入商店資訊。`addon` 為該 GUID 的設定項目需要 `categories` 以及有 `name` 與 `summary` 的語言；套件的 `manifest.json` 中的 `browser_specific_settings.gecko.id` 必須相同。打包或壓縮混淆過的程式碼 AMO 要求提供原始碼，以 `--source`（`.zip`、`.tar.gz`、`.tgz`、`.tar.bz2`）附加。GUID 已存在時以結束代碼 4 停止；結束代碼為 6 時請先以 `edictora amo pull` 確認。
+- 尚未在真實的 AMO API 上驗證（例如刪除預覽圖、圖片主機、圖示縮放，以及整個 `amo create`）。
 
 ## 防護機制
 

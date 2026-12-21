@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::config::is_valid_item_id;
 use crate::util::{escape_data_string, parse_absolute_url};
 
 /// ダッシュボードのホスト
@@ -146,4 +147,53 @@ pub fn is_edit_page_of(url: Option<&str>, item_id: &str) -> bool {
     };
     let path = u.path.trim_end_matches('/').to_lowercase();
     path.ends_with(&format!("/{}/edit", item_id.to_lowercase()))
+}
+
+/// アイテムの「配布」タブの URL（編集画面の `/distribution`。2026-12-21 の実画面で確認）
+pub fn distribution_url(publisher_id: &str, item_id: &str) -> String {
+    format!("{}/distribution", edit_url(publisher_id, item_id))
+}
+
+/// URL がそのアイテムの「配布」タブか（publisherId は問わない）
+pub fn is_distribution_page_of(url: Option<&str>, item_id: &str) -> bool {
+    if try_parse_publisher_id(url).is_none() {
+        return false;
+    }
+    let Some(u) = url.and_then(parse_absolute_url) else {
+        return false;
+    };
+    let path = u.path.trim_end_matches('/').to_lowercase();
+    path.ends_with(&format!("/{}/edit/distribution", item_id.to_lowercase()))
+}
+
+/// アイテムの一覧（`devconsole/<publisherId>`）の URL
+pub fn list_url(publisher_id: &str) -> String {
+    debug_assert!(!publisher_id.trim().is_empty());
+    format!("{ROOT}{}", escape_data_string(publisher_id))
+}
+
+/// URL がアイテムの一覧そのものか（publisherId より下の階層が無い）
+pub fn is_list_page(url: Option<&str>) -> bool {
+    try_parse_publisher_id(url).is_some()
+        && url
+            .and_then(parse_absolute_url)
+            .is_some_and(|u| u.path.split('/').filter(|s| !s.is_empty()).count() == 3)
+}
+
+/// 編集画面の URL（`devconsole/<publisherId>/<アイテム ID>/edit`）のアイテム ID。それ以外の URL は None
+pub fn edit_page_item_id(url: Option<&str>) -> Option<String> {
+    try_parse_publisher_id(url)?;
+    let u = parse_absolute_url(url?)?;
+    match u
+        .path
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [_, _, _, id, edit] if edit.eq_ignore_ascii_case("edit") && is_valid_item_id(id) => {
+            Some((*id).to_string())
+        }
+        _ => None,
+    }
 }

@@ -32,7 +32,10 @@ type Kind =
   | "fileInput"
   | "slotImage"
   | "imageButton"
-  | "listboxOption";
+  | "listboxOption"
+  | "itemRow"
+  | "dialogFileInput"
+  | "radio";
 
 /** 画像 1 枚の情報（alt と src。Rust 側の PageImage に対応） */
 interface ImageInfo {
@@ -52,14 +55,14 @@ interface ElementInfo {
   /** コンボボックスの開閉状態（"true"/"false"、属性が無ければ null）。一覧を閉じたかの判定に使う */
   expanded: string | null;
   checked: boolean | null;
-  /** fileInput のみ: accept 属性 */
+  /** fileInput / dialogFileInput のみ: accept 属性 */
   accept?: string;
   /** fileInput のみ: その入力だけを含む最大の祖先の中の img（画面の並び順） */
   images?: ImageInfo[];
   /** slotImage / imageButton のみ: 枠の大きさ（ホバーで現れるボタンが出たかの判定に使う） */
   width?: number;
   height?: number;
-  /** listboxOption のみ: data-value 属性（無ければ空） */
+  /** listboxOption は data-value 属性、itemRow は行のリンクの href（無ければ空） */
   dataValue?: string;
   /** listboxOption のみ: aria-selected の値（"true"/"false"、属性が無ければ null） */
   selected?: string | null;
@@ -168,7 +171,8 @@ function createApi(): EdictoraApi {
 
   const allDialogs = (): Element[] =>
     [...document.querySelectorAll("[role=dialog], [role=alertdialog]")].filter(
-      (d) => visible(d) && text(d) && !(GUIDE !== null && text(d).includes(GUIDE)),
+      // ナビゲーションの中のものは数えない（一覧の画面の左メニューが常に role=dialog で開いている。2026-12-21 の実画面）
+      (d) => visible(d) && text(d) && !d.closest("nav, [role=navigation]") && !(GUIDE !== null && text(d).includes(GUIDE)),
     );
 
   const inDialog = (el: Element): boolean => !!el.closest("[role=dialog], [role=alertdialog]");
@@ -210,6 +214,14 @@ function createApi(): EdictoraApi {
     // 一覧の選択肢は、閉じていて見えないものも含めてすべて集める（カテゴリの現在値を、一覧を開かずに読むため。
     // 2026-11-19 の実画面: 閉じた一覧は枠が 0×0 だが li[role=option] は全部 DOM にある）。どの一覧のものかは Rust 側で選ぶ
     listboxOption: () => [...document.querySelectorAll("[role=option]")],
+    // アイテムの一覧の行（2026-12-21 の実画面: 見出しの行は tbody の外）
+    itemRow: () => [...document.querySelectorAll("table tbody tr")],
+    // 追加ダイアログの input は非表示なので、見えるかは問わない
+    dialogFileInput: () => {
+      const d = allDialogs();
+      return d.length === 1 ? [...d[0].querySelectorAll("input[type=file]")] : [];
+    },
+    radio: () => [...document.querySelectorAll("input[type=radio]")].filter((r) => visible(r) && !inDialog(r)),
   };
 
   // 画像アセットの入力（input[type=file]）。非表示でも集める（実画面では 0 幅のものがある）。
@@ -328,6 +340,46 @@ function createApi(): EdictoraApi {
       width: Math.round(r.width),
       height: Math.round(r.height),
     };
+  };
+
+  // itemRow 用。行の先頭のリンクは「アイコン（img か aria-hidden の装飾文字）＋名前の div ＋版の span」なので、
+  // 名前は装飾の外にある、入れ子を持たない最初の div の文字列（無ければ空のまま返し、Rust 側で止める）
+  const rowInfo = (el: Element, i: number): ElementInfo => {
+    const link = el.querySelector("a[href]");
+    const name = [...(link?.querySelectorAll("div") ?? [])].find(
+      (d) => !d.closest('[aria-hidden="true"]') && !d.querySelector("div, span, img, [aria-hidden]") && text(d) !== "",
+    );
+    return {
+      index: i,
+      tag: el.tagName.toLowerCase(),
+      text: name ? text(name) : "",
+      label: "",
+      disabled: false,
+      readOnly: false,
+      type: "",
+      expanded: null,
+      checked: null,
+      dataValue: link?.getAttribute("href") || "",
+    };
+  };
+
+  const dialogInputInfo = (el: Element, i: number): ElementInfo => ({
+    ...info(el, i),
+    accept: el.getAttribute("accept") || "",
+  });
+
+  // radio 用。ラベルは aria-labelledby の参照先だけにする（祖先の文字列を混ぜると別の組の語に当たる）
+  const radioInfo = (el: Element, i: number): ElementInfo => ({
+    ...info(el, i),
+    label: labelledByTexts(el).join("\n"),
+    checked: !!(el as FormLike).checked,
+  });
+
+  const infos: Partial<Record<Kind, (el: Element, i: number) => ElementInfo>> = {
+    fileInput: fileInfo,
+    itemRow: rowInfo,
+    dialogFileInput: dialogInputInfo,
+    radio: radioInfo,
   };
 
   const get = (kind: Kind, i: number): FormLike => {
@@ -586,12 +638,11 @@ function createApi(): EdictoraApi {
     collect: (kind) => {
       const els = sources[kind]();
       store[kind] = els;
-      if (kind === "fileInput") return els.map(fileInfo);
       if (kind === "listboxOption") {
         const lists = [...document.querySelectorAll("[role=listbox]")];
         return els.map((el, i) => optionInfo(el, i, lists));
       }
-      return els.map(info);
+      return els.map(infos[kind] ?? info);
     },
     collectSlot: (kind, slotIndex) => {
       const input = (store.fileInput || [])[slotIndex];

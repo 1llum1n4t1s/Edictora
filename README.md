@@ -22,7 +22,8 @@ Requires Windows 10/11 (x86_64), Chrome and a CWS developer account. `Edictora-w
 - `pull`: read current values. `diff` (default): show differences.
 - `push`: rewrite only differing fields, **save as draft**, reload and verify (needs `--yes`).
 - `submit --item <id> --yes`: submit one item for review.
-- `amo pull|diff|push`: Firefox add-ons (AMO) listings, no Chrome. See [Firefox add-ons (AMO)](#firefox-add-ons-amo).
+- `create --package <zip> --yes`: create a new CWS item (draft) from a Manifest V3 package and print its ID and next steps. A draft can't be deleted; an item with the same name or a reached limit stops with exit code 4. After exit code 6, don't rerun: check the item list. Japanese dashboard only; not available over MCP.
+- `amo pull|diff|push|create`: Firefox add-ons (AMO) listings and new add-ons, no Chrome. See [Firefox add-ons (AMO)](#firefox-add-ons-amo).
 - `login`: sign in to Google in the dedicated profile (`--wait 1-120` minutes). `update`: install a newer version.
 - `api <action> --item <id>`: call the Chrome Web Store API directly (no Chrome, no `config.json`). Actions: `status`, `upload`, `publish`, `upload-and-publish`, `cancel-submission`, `deploy-percentage`, `rollback`, `reviews`, `rating-summary`, `metrics`. Writes need `--yes` (`rollback --validate-only` doesn't).
 
@@ -36,7 +37,7 @@ edictora api upload-and-publish --item <id> --zip build\ext.zip --yes
 
 Chrome runs windowless; AI agents shouldn't use `--show-browser` (read the error and the snapshot in `Edictora.Data\diagnostics`).
 
-Exit codes: 0 success, 1 error, 2 invalid arguments/config or missing `CWS_*` / `AMO_JWT_*` variables (Chrome not opened), 3 differences, 4 write aborted (`amo`: not a public, enabled extension; check with `amo diff`), 5 sign-in required, 6 outcome unknown or partly applied (`api` and `amo` writes), 130 interrupted.
+Exit codes: 0 success, 1 error, 2 invalid arguments/config or missing `CWS_*` / `AMO_JWT_*` variables (Chrome not opened), 3 differences, 4 write aborted (`amo`: not an enabled extension that is public, nominated or incomplete, check with `amo diff`; `amo create`: the GUID already exists; `create`: same name or item limit), 5 sign-in required, 6 outcome unknown or partly applied (`api` and `amo` writes, `create`), 130 interrupted.
 
 ## Configuration
 
@@ -61,6 +62,8 @@ Exit codes: 0 success, 1 error, 2 invalid arguments/config or missing `CWS_*` / 
 - Sections are the lines between the headings (Rust `regex`, no lookaround); `""` means empty.
 - Images: PNG, checked before Chrome, compared by decoded pixels. Deleting an image takes effect immediately, so rerun a stopped push.
 - `privacy` (single purpose, permission justifications, data usage, policy URL): texts ≤1,000 chars; a permission-set mismatch stops `push`. `remoteCode` is unsupported. Category, images and privacy need the Japanese dashboard.
+- `language` (optional, items without `_locales` only): the option value of the Language field (`ja`, `en`, `en_US`); set before the description, and `locales` must be that one language.
+- `visibility` (optional): `public` or `unlisted` on the Distribution tab (`--only distribution`). Pricing and regions are not handled. Writing `language` and `visibility` needs the Japanese dashboard.
 
 ## Firefox add-ons (AMO)
 
@@ -87,9 +90,10 @@ Exit codes: 0 success, 1 error, 2 invalid arguments/config or missing `CWS_*` / 
 - `name` and `summary` take a string or the same `file` / `sectionStart` / `sectionEnd` object as `description`. `description` and `privacyPolicy` are plain text: Markdown symbols are escaped so they appear as written, and URLs that AMO turns into links still compare as equal.
 - Auth: `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` (your AMO API key) from the environment; the endpoint can't be changed. Missing or invalid values stop with exit code 2 before any request. A JWT is made per request and is never sent when fetching images.
 - `pull` and `diff` only display. `diff` exits 3 on differences, 1 if a field can't be compared (for example an icon served at another size).
-- `push` needs exactly one `--item` and `--yes`, always reads and compares first, and writes only extensions that are public and not disabled (otherwise exit code 4). Order: fields, privacy policy, screenshots (create, reorder, delete the rest), icon. It reads back and verifies afterwards. **AMO may publish these writes immediately, without a review.**
+- `push` needs exactly one `--item` and `--yes`, always reads and compares first, and writes only enabled extensions that are public, nominated (awaiting review) or incomplete (otherwise exit code 4). Order: fields, privacy policy, screenshots (create, reorder, delete the rest), icon. It reads back and verifies afterwards. **AMO may publish these writes immediately, without a review.**
 - Exit code 6 (outcome unknown or partly applied) means: run `edictora amo diff` before retrying. Writes are never retried automatically.
-- Not yet verified against the live AMO API (for example deleting previews, image hosts and icon resizing).
+- `amo create --item <guid> --package <file> --license <slug> [--source <archive>] --yes` creates a new listed add-on (this submits its first version for review), then writes the listing like `push`. The config entry whose `addon` is that GUID needs `categories` and a locale with `name` and with `summary`; the package's `manifest.json` must declare the same `browser_specific_settings.gecko.id`. `--source` (`.zip`, `.tar.gz`, `.tgz`, `.tar.bz2`) attaches the source code, which AMO requires for bundled or minified code. An existing GUID stops with exit code 4; after exit code 6, check with `edictora amo pull` first.
+- Not yet verified against the live AMO API (for example deleting previews, image hosts, icon resizing, and all of `amo create`).
 
 ## Safeguards
 

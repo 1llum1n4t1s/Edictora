@@ -848,6 +848,15 @@ describe("messages / dialogs / bodyText", () => {
     expect(loadApi(body, {}, "ガイドやヒント").dialogs()).toEqual(["Real"]);
   });
 
+  test("dialogs はナビゲーションの中のダイアログ（一覧の左メニュー）を除く", () => {
+    const body = page(
+      el("nav", {}, {}, el("div", { role: "dialog" }, {}, "Drawer")),
+      el("div", { role: "navigation" }, {}, el("div", { role: "dialog" }, {}, "Drawer2")),
+      el("div", { role: "dialog" }, {}, "Real"),
+    );
+    expect(loadApi(body).dialogs()).toEqual(["Real"]);
+  });
+
   test("bodyText は body の文字列", () => {
     expect(apiOf({}, "Hello ", el("b", {}, {}, "World")).bodyText()).toEqual("Hello World");
   });

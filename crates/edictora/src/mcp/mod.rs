@@ -57,7 +57,7 @@ pub fn is_mcp_command<S: AsRef<str>>(args: &[S]) -> bool {
 
 /// initialize で返す、サーバーの使い方の案内（クライアントが AI に渡す文言なので英語に統一する）
 const INSTRUCTIONS: &str = "Edictora compares Chrome Web Store (CWS) store listings (the store description, official URL, homepage URL, support URL, and category) \
-with the source files in each extension repository and fixes them in bulk. Store images (store icon, screenshots, small promo tile, marquee) are handled too: narrow with only (text|images|privacy) and imageScope (all|global|localized); image updates never submit for review. The Privacy practices tab (single purpose description, permission justifications, data usage disclosure, privacy policy URL) is handled too: only=privacy narrows to it; it is written as a draft and never submitted for review. The CWS API cannot read or write store listings, \
+with the source files in each extension repository and fixes them in bulk. Store images (store icon, screenshots, small promo tile, marquee) are handled too: narrow with only (text|images|privacy|distribution) and imageScope (all|global|localized); image updates never submit for review. The Privacy practices tab (single purpose description, permission justifications, data usage disclosure, privacy policy URL) is handled too: only=privacy narrows to it; it is written as a draft and never submitted for review. The language field of items without _locales (items[].language) and the visibility on the Distribution tab (items[].visibility: public or unlisted; only=distribution) are handled the same way. Creating a new item is not available here: the user runs `edictora create --package <zip> --yes` in a terminal (a created draft cannot be deleted). The CWS API cannot read or write store listings, \
 so Edictora drives the Developer Dashboard with a dedicated Chrome profile running without a window (headless) in normal operation (only the sign-in window described below is visible). \
 To view or fix store listings, first call edictora_list_items to check the items and languages, review the differences with edictora_diff, \
 then use edictora_push (confirm: true saves as draft) and edictora_submit (confirm: true submits for review, one item at a time). \
@@ -68,7 +68,7 @@ The edictora_api_* tools use the Chrome Web Store API (v2) instead of the dashbo
 They upload extension packages (ZIP), publish a draft for review (edictora_api_publish submits the uploaded draft for review), check status, cancel a pending submission, set the staged rollout percentage, roll back, and read reviews, the rating summary and metrics. They cannot read or write store listings (use edictora_diff and edictora_push). \
 Write tools need confirm: true; ask the user first. If a write tool returns exit code 6 (outcome unknown), the request may still be in flight, so wait a while, then run edictora_api_status before retrying and do not re-upload. \
 The edictora_amo_* tools manage Firefox add-ons (AMO, addons.mozilla.org) listings from the amoAddons section of the config file: edictora_amo_pull shows the current values, edictora_amo_diff compares them with the source files, and edictora_amo_push (exactly one add-on and confirm: true) rewrites only what differs. They use the AMO API v5 instead of Chrome and authenticate with the environment variables AMO_JWT_ISSUER and AMO_JWT_SECRET (set them in the env of this MCP server on the client side; a missing variable is reported by name only). \
-AMO may publish a write immediately without a review, so ask the user before edictora_amo_push. A write is refused (exit code 4) unless the add-on is a public extension that is not disabled. Writes are never retried: after exit code 6 run edictora_amo_diff to see what was applied, and do not push again blindly.";
+AMO may publish a write immediately without a review, so ask the user before edictora_amo_push. A write is refused (exit code 4) unless the add-on is an enabled extension whose status is public, nominated (awaiting review) or incomplete. Writes are never retried: after exit code 6 run edictora_amo_diff to see what was applied, and do not push again blindly.";
 
 /// 案内（英語のみ）
 fn instructions() -> &'static str {
@@ -98,8 +98,8 @@ fn target_properties() -> Map<String, Value> {
         "only".into(),
         json!({
             "type": "string",
-            "enum": ["text", "images", "privacy"],
-            "description": "What to process: text (description and URLs), images (store images: store icon, screenshots, small tile, marquee), or privacy (the Privacy practices tab: single purpose, permission justifications, data usage). Omit for all"
+            "enum": ["text", "images", "privacy", "distribution"],
+            "description": "What to process: text (description, URLs, category, and language), images (store images: store icon, screenshots, small tile, marquee), privacy (the Privacy practices tab: single purpose, permission justifications, data usage), or distribution (the Distribution tab: visibility public/unlisted). Omit for all"
         }),
     );
     m.insert(
@@ -186,7 +186,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "edictora_diff",
             "Edictora: store listing differences",
             "Chrome Web Store (CWS) store listing description, URLs, and images (store icon, screenshots, small tile, marquee): reads the current values from the Developer Dashboard \
-                 and shows the differences from the source files in each repository (the Privacy practices tab too; read-only. Chrome runs without a window and does not appear on screen, except that if the dashboard sign-in has expired a visible Chrome window for signing in opens). \
+                 and shows the differences from the source files in each repository (the Privacy practices tab and the Distribution tab too; read-only. Chrome runs without a window and does not appear on screen, except that if the dashboard sign-in has expired a visible Chrome window for signing in opens). \
                  Differences are not a failure (exit code 3).",
             target_properties(),
             &[],
@@ -195,7 +195,7 @@ pub fn tool_definitions() -> Vec<Value> {
         tool(
             "edictora_pull",
             "Edictora: current store listing",
-            "Chrome Web Store (CWS) store listing description and URLs (and the Privacy practices tab fields written in the config): shows the current values on the dashboard as they are (read-only. Chrome does not appear on screen, except that if the dashboard sign-in has expired a visible Chrome window for signing in opens).",
+            "Chrome Web Store (CWS) store listing description and URLs (and the Privacy practices tab fields, language, and visibility written in the config): shows the current values on the dashboard as they are (read-only. Chrome does not appear on screen, except that if the dashboard sign-in has expired a visible Chrome window for signing in opens).",
             target_properties(),
             &[],
             true,
@@ -204,7 +204,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "edictora_push",
             "Edictora: save store listing to match source files",
             "Chrome Web Store (CWS) store listing description, image, and Privacy practices tab update: updates only the fields and images that differ from the source files, saves as draft, \
-                 then reloads and verifies (images are replaced whole slot by slot; only=images / imageScope narrow it; only=privacy limits it to the Privacy practices tab). Without confirm: true it shows the differences and stops. If the item cannot be written (for example, pending review) \
+                 then reloads and verifies (images are replaced whole slot by slot; only=images / imageScope narrow it; only=privacy limits it to the Privacy practices tab; only=distribution to the visibility). Without confirm: true it shows the differences and stops. If the item cannot be written (for example, pending review) \
                  it stops without writing to that item (exit code 4); items or image slots processed earlier in the same run may already be saved, so check Result and Progress. Does not submit for review (use edictora_submit).",
             push_props,
             &[],
@@ -292,7 +292,7 @@ fn amo_tool_definitions() -> Vec<Value> {
             "edictora_amo_push",
             "Edictora: update Firefox add-on listing (AMO)",
             "Firefox add-ons (AMO, addons.mozilla.org) listing update: rewrites only the fields, privacy policy, screenshots and icon that differ from the source files, for exactly one add-on. \
-             item and confirm: true are required. It reads and compares first, and refuses unless the add-on is a public extension that is not disabled (exit code 4). \
+             item and confirm: true are required. It reads and compares first, and refuses unless the add-on is an enabled extension whose status is public, nominated (awaiting review) or incomplete (exit code 4). \
              AMO may publish the changes immediately without a review. Writes are never retried: on exit code 6 (outcome unknown) run edictora_amo_diff and do not push again blindly.",
             push_props,
             &["item", "confirm"],
@@ -815,7 +815,11 @@ pub fn build_cli_args(
     }
     // 対象の種類と画像の範囲（CLI の --only / --image-scope）。値は列挙に限る（他の値は CLI のオプションと解釈させない）
     for (key, flag, allowed) in [
-        ("only", "--only", &["text", "images", "privacy"][..]),
+        (
+            "only",
+            "--only",
+            &["text", "images", "privacy", "distribution"][..],
+        ),
         (
             "imageScope",
             "--image-scope",
@@ -1176,6 +1180,12 @@ fn list_items(paths: &AppPaths) -> Value {
         ));
         if let Some(category) = &item.category {
             text.push_str(&format!("  - category: {category}\n"));
+        }
+        if let Some(language) = &item.language {
+            text.push_str(&format!("  - language: {language}\n"));
+        }
+        if let Some(visibility) = item.visibility {
+            text.push_str(&format!("  - visibility: {}\n", visibility.key()));
         }
         if let Some(images) = &item.images {
             text.push_str(&format!("  - images: {}\n", summarize_images(images)));

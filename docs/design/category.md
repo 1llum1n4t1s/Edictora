@@ -1,5 +1,7 @@
 # カテゴリ
 
+`_locales` の無いアイテムの「言語」欄（`items[].language`）も、同じ作り（コンボボックスを実マウスで開き、`data-value` の選択肢をちょうど 1 つ選んで確かめる）で全言語共通のアイテム単位の欄として扱う（`listing/language.rs`・`selectors/language.rs`）。値は listbox の `data-value`（`ja`・`en`・`en_US` の形）で、形式の誤りは Chrome 前に終了コード 2。言語切替の combobox との区別は [画面構成と欄の探し方](dashboard-screens.md)。
+
 - **対象**: 「ストアの掲載情報」タブのカテゴリ（全言語共通の欄。祖先の文字列に「すべての言語用」が別の行で出る）。ロケール単位の `ListingField` には入れず、アイテム直下の `category`（設定）・`ExpectedItem::category`（正本のキー）・`ItemSnapshot::category`（現在値。`Ok` は選ばれている選択肢の `data-value`、`Err` はこの欄だけの読み出し失敗）として別に持つ（`listing/category.rs`）。
 - **設定**: 値は言語に依らない小文字のキーで、`data-value` から `CATEGORY_` と `EXTENSIONS_` を除いて小文字にしたもの（`productivity`・`communication`・`tools`・`developer_tools`・`workflow_and_planning`・`education`・`lifestyle`・`art_and_design`・`entertainment`・`games`・`shopping`・`social_networking`・`news_and_weather`・`well_being`・`household`・`travel`・`just_for_fun`・`make_chrome_yours`・`privacy_and_security`・`accessibility`・`functionality_and_ui` の 21 種類）。対応は `listing::category::CATEGORIES` の 1 か所だけに持つ。キーなし＝対象外。未知の値（大文字・`CATEGORY_` つき・プレースホルダー `Select a category`・空文字を含む）は Chrome を開く前に終了コード 2 で、有効なキーを案内する。プレースホルダー（未選択）は正本にできず、選ぶ操作もしない。`locales` を書かず `category` だけのアイテムも許す。
 - **DOM と読み出し**: コンボボックスと一覧は閉じたまま、選択肢の `data-value` と `aria-selected` を読む。詳細は [カテゴリ欄の DOM と読み出し](category-dom.md)。

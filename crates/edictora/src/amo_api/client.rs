@@ -11,6 +11,8 @@
 //! - 自動リトライはしない。
 //! - JWT は**要求 1 回につき 1 つ**（`jti` は毎回違う）。画像の原本の取得には付けない（CDN へ資格情報を送らない）。
 
+use std::time::Duration;
+
 use crate::cancel::CancelToken;
 use crate::cws_api::{ApiResponse, Delivery, MAX_RESPONSE_BYTES, send_api};
 use crate::error::{Error, Result};
@@ -62,13 +64,23 @@ impl<'a> AmoClient<'a> {
         Ok(headers)
     }
 
+    /// 中断の合図（送った後の中断を見分ける・待つ間に抜ける）
+    pub fn cancel(&self) -> &CancelToken {
+        self.cancel
+    }
+
     /// 読み取り（GET）。`addon` は slug・GUID・数値 id、`tail` は `/`・`/eula_policy/` など。
     /// 失敗は確定した失敗（`Error::Api`）
     pub fn get(&self, addon: &str, tail: &str) -> Result<ApiResponse> {
+        self.get_target(self.endpoints.addon_target(addon, tail, ""))
+    }
+
+    /// 読み取り（GET）を、組み立て済みの接続先へ送る
+    pub fn get_target(&self, target: HttpTarget) -> Result<ApiResponse> {
         let timeout = self.endpoints.timeout();
         let request = HttpRequest {
             method: HttpMethod::Get,
-            target: self.endpoints.addon_target(addon, tail, ""),
+            target,
             body: Vec::new(),
             headers: self.headers(None)?,
             timeout,
@@ -88,14 +100,37 @@ impl<'a> AmoClient<'a> {
         body: Vec<u8>,
         content_type: Option<&str>,
     ) -> Result<ApiResponse> {
-        let timeout = self.endpoints.timeout();
+        let total = self.endpoints.timeout();
+        self.write_within(method, target, body, content_type, total)
+    }
+
+    /// パッケージ・ソースのアップロード。全体の期限が長いほかは [`AmoClient::send_write`] と同じ
+    pub fn send_upload(
+        &self,
+        method: HttpMethod,
+        target: HttpTarget,
+        body: Vec<u8>,
+        content_type: &str,
+    ) -> Result<ApiResponse> {
+        let total = self.endpoints.upload_timeout();
+        self.write_within(method, target, body, Some(content_type), total)
+    }
+
+    fn write_within(
+        &self,
+        method: HttpMethod,
+        target: HttpTarget,
+        body: Vec<u8>,
+        content_type: Option<&str>,
+        total_timeout: Duration,
+    ) -> Result<ApiResponse> {
         let request = HttpRequest {
             method,
             target,
             body,
             headers: self.headers(content_type)?,
-            timeout,
-            total_timeout: timeout,
+            timeout: self.endpoints.timeout(),
+            total_timeout,
             service: trs!("api.service_amo_api"),
         };
         send_api(request, MAX_RESPONSE_BYTES, Delivery::Write, self.cancel)

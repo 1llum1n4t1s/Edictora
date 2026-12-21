@@ -27,6 +27,7 @@ use crate::app_paths::AppPaths;
 use crate::dashboard::urls;
 use crate::error::{Error, Result};
 use crate::listing::ListingField;
+use crate::listing::visibility::Visibility;
 use crate::redirect;
 use crate::util::{
     expand_env, is_blank, parse_absolute_url, read_text_file,
@@ -79,6 +80,10 @@ pub struct ItemConfig {
     pub locales: Vec<LocaleConfig>,
     /// カテゴリの正本（`listing::category::CATEGORIES` のキー。全言語共通。書いていなければ対象外）
     pub category: Option<String>,
+    /// 「言語」欄の正本（一覧の `data-value`。`_locales` の無いアイテム用。書いていなければ対象外）
+    pub language: Option<String>,
+    /// 「配布」タブの公開設定の正本（公開・限定公開。書いていなければ対象外）
+    pub visibility: Option<Visibility>,
     /// 掲載画像の正本（`images` を書いたアイテムだけ。書いていなければ画像は対象外）
     pub images: Option<ImagesConfig>,
     /// 「プライバシー」タブの正本（`privacy` を書いたアイテムだけ。書いていなければ対象外）
@@ -167,6 +172,10 @@ struct ItemConfigDto {
     locales: Option<OrderedLocales>,
     /// カテゴリ（任意。全言語共通の小文字のキー。例 `productivity`）
     category: Option<String>,
+    /// 「言語」欄（任意。`_locales` の無いアイテム用。例 `ja`・`en_US`）
+    language: Option<String>,
+    /// 公開設定（任意。`public` か `unlisted`）
+    visibility: Option<String>,
     /// 掲載画像の正本（任意。書いたスロットだけが対象）
     images: Option<images::ImagesDto>,
     /// 「プライバシー」タブの正本（任意。書いた欄だけが対象）
@@ -447,10 +456,46 @@ fn parse_item(dto: ItemConfigDto, index: usize, config_dir: &Path) -> Result<Ite
         }
     };
 
-    // locales・category・images・privacy のどれか 1 つは要る（カテゴリだけ・画像だけ・プライバシー タブだけを管理するアイテムも許す）
+    // 「言語」と公開設定も、形式・値の誤りは Chrome を開く前に止める
+    let language = match dto.language.as_deref().map(str::trim) {
+        None => None,
+        Some(value) if crate::listing::language::is_valid_language(value) => {
+            Some(value.to_string())
+        }
+        Some(value) => {
+            return Err(Error::Config(tr!(
+                "config.invalid_language",
+                place = place,
+                value = value
+            )));
+        }
+    };
+    let visibility = match dto.visibility.as_deref().map(str::trim) {
+        None => None,
+        Some(value) => match Visibility::parse_config(value) {
+            Some(v) => Some(v),
+            None => {
+                return Err(Error::Config(tr!(
+                    "config.invalid_visibility",
+                    place = place,
+                    value = value
+                )));
+            }
+        },
+    };
+
+    // locales・category・language・visibility・images・privacy のどれか 1 つは要る
+    // （カテゴリだけ・画像だけ・プライバシー タブだけ・公開設定だけを管理するアイテムも許す）
     let entries = match dto.locales {
         Some(OrderedLocales(entries)) if !entries.is_empty() => entries,
-        _ if category.is_some() || dto.images.is_some() || dto.privacy.is_some() => Vec::new(),
+        _ if category.is_some()
+            || language.is_some()
+            || visibility.is_some()
+            || dto.images.is_some()
+            || dto.privacy.is_some() =>
+        {
+            Vec::new()
+        }
         _ => {
             return Err(Error::Config(tr!(
                 "config.specify_at_least_one_entry_in_locales",
@@ -491,6 +536,8 @@ fn parse_item(dto: ItemConfigDto, index: usize, config_dir: &Path) -> Result<Ite
         base_directory: base_dir,
         locales,
         category,
+        language,
+        visibility,
         images,
         privacy,
     })

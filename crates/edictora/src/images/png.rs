@@ -349,7 +349,8 @@ const DIST_EXTRA: [u8; 30] = [
     13,
 ];
 
-fn inflate(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
+/// 生の DEFLATE（zlib のヘッダーなし）を展開する。パッケージ（ZIP）の読み取りも使う
+pub(crate) fn inflate(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
     let mut bits = Bits {
         data,
         pos: 0,

@@ -1,7 +1,9 @@
 //! 掲載情報の欄・正本と現在値のモデル・比較（C# の `Edictora.Core.Listing`）。
 
 pub mod category;
+pub mod language;
 pub mod text_diff;
+pub mod visibility;
 
 use std::collections::BTreeMap;
 
@@ -12,6 +14,7 @@ use crate::images::{ExpectedImages, ExpectedSlot, ImageScope, ImageSlot, build_e
 use crate::privacy::ExpectedPrivacy;
 use crate::util::{eq_ic, format_n0, utf16_len};
 use crate::{tr, trs};
+use visibility::Visibility;
 
 /// Edictora が読み書きする掲載情報の欄。
 ///
@@ -116,6 +119,10 @@ pub struct ExpectedItem {
     pub locales: Vec<ExpectedLocale>,
     /// カテゴリの正本（`category::CATEGORIES` のキー。全言語共通なのでロケールの外。対象外なら None）
     pub category: Option<String>,
+    /// 「言語」欄の正本（`language` モジュール。アイテム単位の欄で、`_locales` の無いアイテム用。対象外なら None）
+    pub language: Option<String>,
+    /// 「配布」タブの公開設定の正本（対象外なら None。`build_expected` では None で、`select_targets` が足す）
+    pub visibility: Option<Visibility>,
     /// 掲載画像の正本（対象にするスロットだけ。`build_expected` では None で、`select_targets` が足す）
     pub images: Option<ExpectedImages>,
     /// 「プライバシー」タブの正本（対象にする欄だけ。`build_expected` では None で、`select_targets` が足す）
@@ -135,9 +142,14 @@ impl ExpectedItem {
             })
     }
 
-    /// 「ストアの掲載情報」タブに対象があるか（テキストのロケール、またはカテゴリ）
+    /// 「ストアの掲載情報」タブに対象があるか（テキストのロケール、カテゴリ、または言語）
     pub fn has_text(&self) -> bool {
-        !self.locales.is_empty() || self.category.is_some()
+        !self.locales.is_empty() || self.category.is_some() || self.language.is_some()
+    }
+
+    /// 「配布」タブに対象があるか
+    pub fn has_distribution(&self) -> bool {
+        self.visibility.is_some()
     }
 
     /// 掲載画像の対象スロットが 1 つ以上あるか
@@ -211,6 +223,8 @@ pub fn build_expected(item: &ItemConfig) -> Result<ExpectedItem> {
         display_name: item.display_name.clone(),
         locales,
         category: item.category.clone(),
+        language: item.language.clone(),
+        visibility: None,
         images: None,
         privacy: None,
     })
@@ -323,6 +337,8 @@ pub struct ItemSnapshot {
     /// カテゴリの現在値。None は読んでいない（正本にカテゴリが無い）。Ok は選ばれている選択肢の `data-value`、
     /// Err は読み出し失敗の理由（ロケールの読み出しとは独立に、この欄だけの失敗として扱う）
     pub category: Option<std::result::Result<String, String>>,
+    /// 「言語」欄の現在値（扱いは `category` と同じ。Ok は `data-value` で、未選択は `language::PLACEHOLDER_VALUE`）
+    pub language: Option<std::result::Result<String, String>>,
     /// アイテム全体の読み出し失敗の理由（成功なら None）
     pub error: Option<String>,
 }

@@ -22,10 +22,11 @@ Ele funciona como uma única ferramenta de linha de comando (`edictora.exe`). É
 - **pull**: lê os valores atuais do painel (descrição, URL oficial, URL da página inicial e URL de suporte). Somente leitura.
 - **diff**: mostra as diferenças em relação aos seus arquivos de origem. Somente leitura e é o comando padrão.
 - **push**: reescreve apenas os campos que diferem, **salva como rascunho**, depois recarrega a página e confere os valores salvos com os seus arquivos de origem.
-- **Imagens**: se um item tiver `images` na configuração, `pull`, `diff` e `push` também tratam as imagens da página (ícone da loja, capturas de tela, bloco promocional pequeno e marquee). Restrinja com `--only text|images|privacy` e `--image-scope all|global|localized`.
+- **Imagens**: se um item tiver `images` na configuração, `pull`, `diff` e `push` também tratam as imagens da página (ícone da loja, capturas de tela, bloco promocional pequeno e marquee). Restrinja com `--only text|images|privacy|distribution` e `--image-scope all|global|localized`.
 - **Guia Privacidade**: se um item tiver `privacy` na configuração, `pull`, `diff` e `push` também tratam a guia «Privacidade» do painel (Privacy practices: descrição da finalidade única, justificativa de cada permissão e declaração de uso de dados). Restrinja com `--only privacy`. Salva apenas como rascunho; nunca envia para revisão.
 - **submit**: envia um item para revisão. Não altera a configuração "publicar automaticamente após a revisão".
-- **amo**: sem abrir o Chrome, gerencia as listagens de complementos do Firefox pela API v5 do AMO (`amo pull` / `amo diff` / `amo push`; as gravações exigem exatamente um `--item` e `--yes`).
+- **create**: cria um item novo (rascunho) da CWS a partir de um pacote (ZIP); exige `--package` e `--yes` ([Criar um item novo](#criar-um-item-novo-create)).
+- **amo**: sem abrir o Chrome, gerencia as listagens de complementos do Firefox pela API v5 do AMO (`amo pull` / `amo diff` / `amo push`, e complementos novos com `amo create`; as gravações exigem exatamente um `--item` e `--yes`).
 - **api**: chama a API da Chrome Web Store diretamente, sem abrir o Chrome (envio, publicação, situação, estatísticas etc.; as gravações exigem `--yes`).
 - **login**: abre o Chrome com o perfil dedicado para que você mesmo faça login no Google.
 - **update**: baixa e instala uma versão mais recente, se houver. Se você instalou o Edictora com o Setup, também é executado automaticamente quando você faz login no Windows; a versão Portable é atualizada manualmente com `current\edictora.exe update`.
@@ -114,6 +115,22 @@ Adicione `category` a um item para ler, comparar e salvar a categoria da página
 - Um item pode ter `category` sem `locales` (somente a categoria).
 - Só funciona enquanto o painel é exibido em japonês (os textos em inglês não foram verificados).
 
+#### Idioma (itens sem `_locales`, opcional)
+
+Se o pacote não tem `_locales`, o idioma da listagem é definido no campo Idioma do painel. Com `language` no item (um valor de opção como `ja`, `en` ou `en_US`), ele pode ser lido, comparado e salvo como rascunho. **Sem ele, o campo não é alterado.**
+
+```jsonc
+"language": "ja"
+```
+
+- Faz parte de `--only text` e `--locale` não o filtra. Se escrever `locales`, só pode ser esse mesmo idioma (`en_US` é `en-US`).
+- O `push` define o idioma antes da listagem. Não pode ser usado em itens com `_locales` (para sem alterar nada).
+- Só é alterado com o painel em japonês.
+
+#### Visibilidade (opcional)
+
+Com `visibility` (`public` ou `unlisted`) no item, a visibilidade da guia Distribuição pode ser lida, comparada e salva como rascunho. **Sem ela, nada é alterado.** Preços e regiões não são tratados. `private` não é aceito (código de saída 2). Use `--only distribution` para limitar. Funciona apenas com o painel em japonês.
+
 #### Imagens da página (opcional)
 
 Adicione `images` a um item para gerenciar as imagens dele. Como nos demais campos, **as chaves que você não escrever nunca são tocadas**. Os caminhos são relativos a `baseDir`.
@@ -190,6 +207,17 @@ O Chrome abre com o perfil dedicado. Faça login no Google nele e abra o Painel 
 - Ele espera até 10 minutos por padrão. Use `--wait <minutes>` para definir de 1 a 120 minutos.
 - O Edictora nunca lida com a sua senha nem com códigos de verificação; você mesmo os digita.
 
+#### Criar um item novo (`create`)
+
+```powershell
+edictora create --package build\extension.zip --yes
+```
+
+- Envia um pacote Manifest V3 (ZIP), cria um item em rascunho e mostra o novo ID e os próximos passos (adicionar `itemId` a `items[]` → `push` → `submit`). O arquivo de configuração não é alterado. `--item`, `--locale` e `--only` não são aceitos.
+- **Um rascunho não pode ser excluído nem desfeito.** Se já houver um item com o mesmo nome ou o limite for atingido, nada é criado e o código de saída é 4.
+- O código 6 significa que, depois de entregar o arquivo, não foi possível confirmar se o item foi criado. **Não execute `create` novamente**; confira a lista no painel e, se o rascunho estiver lá, adicione o ID a `items[]`.
+- Funciona apenas com o painel em japonês. Não está disponível pelo MCP.
+
 ### 3. Compare e atualize
 
 ```powershell
@@ -206,9 +234,9 @@ edictora submit --item <id> --yes               # Submit one item for review
 | 1 | Erro de execução (falha em uma operação do painel, divergência na verificação, o mesmo perfil do Chrome em uso por outro edictora etc.) |
 | 2 | Argumentos ou configuração inválidos, ou variáveis de ambiente `CWS_*` do `api` / `AMO_JWT_*` do `amo` ausentes ou inválidas (o Chrome não é aberto) |
 | 3 | Diferenças encontradas (`diff`, ou `push` sem `--yes`) |
-| 4 | Gravação interrompida (revisão pendente ou não foi possível determinar o estado; no `amo`, não é uma extensão pública e ativada: confira com `amo diff`) |
+| 4 | Gravação interrompida (revisão pendente ou não foi possível determinar o estado; no `amo`, não é uma extensão ativada com status público, aguardando revisão ou incompleto: confira com `amo diff`; no `amo create`, o GUID já existe; no `create`, já há um item com o mesmo nome ou o limite foi atingido) |
 | 5 | Login necessário (a espera automática pelo login não foi concluída, ou o login expirou no meio do trabalho; ao executar de novo, uma janela de login é aberta se necessário) |
-| 6 | Resultado desconhecido ou aplicado só em parte (somente gravações do `api` e do `amo`; confira com `api status` / `amo diff` antes de tentar de novo) |
+| 6 | Resultado desconhecido ou aplicado só em parte (gravações do `api` e do `amo`, e `create`; confira com `api status` / `amo diff` / a lista do painel antes de tentar de novo) |
 | 130 | Interrompido (Ctrl+C) |
 
 O andamento vai para a saída de erro padrão e os resultados vão para a saída padrão.
@@ -350,9 +378,10 @@ Se você usa um gateway MCP (como o Toolport), registre o mesmo comando (stdio, 
 - `name` e `summary` aceitam uma string ou o mesmo objeto `file` / `sectionStart` / `sectionEnd` de `description`. `description` e `privacyPolicy` são tratados como texto simples: os símbolos de Markdown são escapados para aparecer como foram escritos, e as URLs que o AMO transforma em links continuam sendo consideradas iguais.
 - A autenticação usa as variáveis de ambiente `AMO_JWT_ISSUER` e `AMO_JWT_SECRET` (sua chave de API do AMO). O endpoint não pode ser alterado. Se faltarem ou forem inválidas, para com o código de saída 2 antes de qualquer requisição. Um JWT é criado por requisição e nunca é enviado ao baixar imagens.
 - `pull` e `diff` apenas exibem. `diff` termina com 3 se houver diferenças e com 1 se um campo não puder ser comparado (por exemplo, um ícone servido em outro tamanho).
-- `push` exige exatamente um `--item` e `--yes`, sempre lê e compara primeiro, e só grava em extensões públicas e não desativadas (senão, código 4). Ordem: campos, política de privacidade, capturas de tela (criar, reordenar, excluir as restantes) e ícone; depois relê para verificar. **O AMO pode publicar essas gravações imediatamente, sem revisão.**
+- `push` exige exatamente um `--item` e `--yes`, sempre lê e compara primeiro, e só grava em extensões não desativadas com status público, aguardando revisão ou incompleto (senão, código 4). Ordem: campos, política de privacidade, capturas de tela (criar, reordenar, excluir as restantes) e ícone; depois relê para verificar. **O AMO pode publicar essas gravações imediatamente, sem revisão.**
 - O código 6 (resultado desconhecido ou aplicado em parte) significa que é preciso executar `edictora amo diff` antes de tentar de novo. As gravações nunca são repetidas automaticamente.
-- Ainda não verificado com a API real do AMO (por exemplo, exclusão de pré-visualizações, hosts de imagens e redução do ícone).
+- `amo create --item <guid> --package <arquivo> --license <slug> [--source <arquivo compactado>] --yes` cria um complemento novo listado (listed) (isso envia a primeira versão para revisão) e depois grava a listagem como o `push`. A entrada da configuração cujo `addon` é esse GUID precisa de `categories` e de um idioma com `name` e `summary`; o `manifest.json` do pacote deve declarar o mesmo `browser_specific_settings.gecko.id`. `--source` (`.zip`, `.tar.gz`, `.tgz`, `.tar.bz2`) anexa o código-fonte, que o AMO exige para código empacotado ou minificado. Um GUID existente para com o código 4; depois do código 6, confira primeiro com `edictora amo pull`.
+- Ainda não verificado com a API real do AMO (por exemplo, exclusão de pré-visualizações, hosts de imagens, redução do ícone e todo o `amo create`).
 
 ## Salvaguardas
 

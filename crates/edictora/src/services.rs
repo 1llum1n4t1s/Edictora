@@ -11,25 +11,32 @@
 //! `ImagePage` に審査送信は無いので、画像の手順は型の上で審査送信を呼べない。
 //!
 //! 「プライバシー」タブ（`pull_privacy` / `diff_privacy` / `push_privacy`）も同じ作りで、画面操作は [`PrivacyPage`] だけを受け取る
-//! （審査送信は持たない）。
+//! （審査送信は持たない）。「配布」タブ（`*_distribution`）も同じで、[`DistributionPage`] だけを受け取る。
+//!
+//! 新規作成（[`create_item`]）は [`CreatePage`] だけを受け取る。下書きは削除できないので、ファイルを設定した後は
+//! 「作られた」「作られていない」を確かめ、確かめられなければ結果不明にする。
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
 
 use crate::cancel::CancelToken;
+use crate::dashboard::selectors::{NewItem, ensure_can_create, judge_new_items};
 use crate::dashboard::write_gate::ensure_allowed;
 use crate::dashboard::{
-    EditorPage, ImagePage, ListingPage, LocaleSwitch, PrivacyPage, SubmitConfirm, SubmitResult,
+    CreatePage, DistributionPage, EditorPage, ImagePage, ListingPage, LocaleSwitch, PrivacyPage,
+    SubmitConfirm, SubmitResult, UploadOutcome,
 };
 use crate::error::{Error, Result};
 use crate::images::fetch::ImageFetcher;
 use crate::images::{
     CurrentImage, ExpectedImages, ExpectedSlot, ImageComparison, ImageSlot, compare_slot,
 };
-use crate::listing::category;
+use crate::listing::visibility::{self, DistributionSnapshot, Visibility, VisibilityComparison};
 use crate::listing::{
     ComparisonStatus, ExpectedItem, ExpectedLocale, FieldValues, ItemSnapshot, ListingField,
     LocaleComparison, LocaleSnapshot, compare, compare_value,
 };
+use crate::listing::{category, language};
 use crate::logging::{LogLevel, log, redact};
 use crate::privacy::{
     self, ExpectedPrivacy, PrivacyComparison, PrivacyField, PrivacyReading, PrivacySnapshot,
@@ -64,6 +71,8 @@ pub struct PushResult {
     pub item_name: String,
     /// カテゴリを書き換えて下書き保存し、読み直して一致を確認したか（正本にカテゴリが無い・差分が無ければ false）
     pub category_updated: bool,
+    /// 「言語」欄を書き換えて下書き保存し、読み直して一致を確認したか（正本に言語が無い・差分が無ければ false）
+    pub language_updated: bool,
     /// 完了したロケール
     pub locales: Vec<LocalePushResult>,
     /// 最後に読み直して照合した結果
@@ -94,6 +103,7 @@ pub fn pull(
             available_locales: Vec::new(),
             locales: Vec::new(),
             category: None,
+            language: None,
             error: Some(error),
         },
     )
@@ -166,18 +176,55 @@ fn pull_core(
         None
     };
 
+    // 「言語」欄も全言語共通。カテゴリと同じく、失敗はこの欄だけのエラーにする
+    let language = if expected.language.is_some() {
+        progress(&tr!(
+            "services.reading_the_language",
+            display_name = expected.display_name
+        ));
+        match page.read_language(cancel) {
+            Ok(value) => Some(Ok(value)),
+            Err(e) if e.is_dashboard() => Some(Err(read_failure_text(
+                page,
+                &expected.item_id,
+                Some("language"),
+                &format!("言語の読み出し失敗 {}", expected.item_id),
+                &e,
+                progress,
+            ))),
+            Err(e) => return Err(e),
+        }
+    } else {
+        None
+    };
+
     let mut locales = Vec::new();
     for locale in &expected.locales {
         cancel.check()?;
-        if !available.iter().any(|c| eq_ic(c, &locale.code)) {
-            locales.push(LocaleSnapshot::failed(
-                &locale.code,
+        // 言語が未指定のアイテム（一覧が空）は、正本の language と同じロケールだけ、切り替えずに読める
+        let unset = available.is_empty();
+        let readable = if unset {
+            expected
+                .language
+                .as_deref()
+                .is_some_and(|v| eq_ic(&language::locale_code(v), &locale.code))
+        } else {
+            available.iter().any(|c| eq_ic(c, &locale.code))
+        };
+        if !readable {
+            let message = if unset {
+                tr!(
+                    "services.the_language_is_not_specified_on_the_dashboard",
+                    locale = locale.code
+                )
+            } else {
                 tr!(
                     "listing.locale_is_not_on_the_dashboard_available",
                     locale = locale.code,
                     available_locales = available.join(", ")
-                ),
-            ));
+                )
+            };
+            locales.push(LocaleSnapshot::failed(&locale.code, message));
             continue;
         }
 
@@ -186,9 +233,12 @@ fn pull_core(
             display_name = expected.display_name,
             locale = locale.code
         ));
-        let read = page
-            .switch_locale(&locale.code, cancel)
-            .and_then(|_| page.read_fields(&locale.fields(), cancel));
+        let switched = if unset {
+            Ok(())
+        } else {
+            page.switch_locale(&locale.code, cancel)
+        };
+        let read = switched.and_then(|_| page.read_fields(&locale.fields(), cancel));
         match read {
             Ok(values) => locales.push(LocaleSnapshot::ok(&locale.code, values)),
             // C# 版と同じく、ロケール単位では DashboardException 系（ログイン切れも含む）をそのロケールのエラーにする
@@ -212,6 +262,7 @@ fn pull_core(
         available_locales: available,
         locales,
         category,
+        language,
         error: None,
     })
 }
@@ -366,7 +417,18 @@ fn push_core(
     page.open_item(&expected.item_id, cancel)?;
     ensure_allowed(&page.get_state(cancel)?)?;
 
+    // 「言語」欄（_locales の無いアイテム）は、掲載文の言語を決めるので最初に書く
+    let language_updated = match &expected.language {
+        Some(value) => push_language(page, expected, value, progress, cancel)?,
+        None => false,
+    };
+
     let available = page.get_locales(cancel)?;
+    if available.is_empty() && !expected.locales.is_empty() {
+        return Err(Error::Dashboard(
+            trs!("services.set_the_language_before_pushing").to_string(),
+        ));
+    }
     let missing: Vec<&str> = expected
         .locales
         .iter()
@@ -416,6 +478,7 @@ fn push_core(
         item_id: expected.item_id.clone(),
         item_name: expected.display_name.clone(),
         category_updated,
+        language_updated,
         locales: results,
         final_comparison: final_rows,
     })
@@ -515,6 +578,9 @@ fn reload_and_verify_all(
     if let Some(key) = &expected.category {
         ensure_category_matches(page, key, trs!("services.post_save_check"), cancel)?;
     }
+    if let Some(value) = &expected.language {
+        ensure_language_matches(page, value, trs!("services.post_save_check"), cancel)?;
+    }
     let mut snapshots = Vec::new();
     for locale in &expected.locales {
         page.switch_locale(&locale.code, cancel)?;
@@ -559,8 +625,80 @@ fn snapshot_of(
         available_locales: available.to_vec(),
         locales,
         category: None,
+        language: None,
         error: None,
     }
+}
+
+/// 「言語」欄を書き換えて下書き保存し、読み直して照合する（[`push_category`] と同じ順の 1 サイクル）。書き換えたら true。
+/// この欄のあるアイテムの言語は 1 つだけなので、書き換える前に、正本のロケールがその言語だけかを確かめる
+fn push_language(
+    page: &mut dyn ListingPage,
+    expected: &ExpectedItem,
+    value: &str,
+    progress: &Progress<'_>,
+    cancel: &CancelToken,
+) -> Result<bool> {
+    cancel.check()?;
+    let name = &expected.display_name;
+    progress(&tr!("services.checking_the_language", name = name));
+    let current = page.read_language(cancel)?;
+    let code = language::locale_code(value);
+    let others: Vec<&str> = expected
+        .locales
+        .iter()
+        .filter(|l| !eq_ic(&l.code, &code))
+        .map(|l| l.code.as_str())
+        .collect();
+    if !others.is_empty() {
+        return Err(Error::Dashboard(tr!(
+            "services.locales_do_not_match_the_language",
+            language = value,
+            locales = others.join(", ")
+        )));
+    }
+    if current == value {
+        progress(&tr!("services.language_matches_the_source", name = name));
+        return Ok(false);
+    }
+    progress(&tr!(
+        "services.updating_the_language",
+        name = name,
+        value = value
+    ));
+    page.write_language(value, cancel)?;
+    ensure_language_matches(page, value, trs!("services.pre_save_check"), cancel)?;
+
+    ensure_allowed(&page.get_state(cancel)?)?;
+    progress(&tr!("services.saving_the_language_as_draft", name = name));
+    page.save_draft(cancel)?;
+
+    page.reload(cancel)?;
+    ensure_language_matches(page, value, trs!("services.post_save_check"), cancel)?;
+    progress(&tr!(
+        "services.language_saved_reloaded_and_confirmed",
+        name = name
+    ));
+    Ok(true)
+}
+
+/// いまの「言語」欄の選択が正本の値か確かめる
+fn ensure_language_matches(
+    page: &mut dyn ListingPage,
+    value: &str,
+    phase: &str,
+    cancel: &CancelToken,
+) -> Result<()> {
+    let current = page.read_language(cancel)?;
+    if current == value {
+        return Ok(());
+    }
+    Err(Error::Dashboard(tr!(
+        "services.the_language_does_not_match_the_source",
+        current = language::describe_value(&current),
+        expected = value,
+        phase = phase
+    )))
 }
 
 /// カテゴリを書き換えて下書き保存し、読み直して照合する（1 サイクル）。差分が無ければ何もしない。
@@ -1505,4 +1643,279 @@ fn ensure_privacy_matches(
         text = bad.join(trs!("cli.name_separator")),
         phase = phase
     )))
+}
+
+// ── 「配布」タブ（公開設定）──
+
+/// 公開設定の書き換え結果
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DistributionPushResult {
+    pub item_id: String,
+    pub item_name: String,
+    /// 書き換えて下書き保存し、読み直して一致を確認したか（差分がなければ false）
+    pub updated: bool,
+}
+
+/// 公開設定の現在値を読む（読み取りのみ）。失敗はアイテム単位のエラーとして返し、他のアイテムは続ける
+pub fn pull_distribution(
+    page: &mut dyn DistributionPage,
+    expected: &ExpectedItem,
+    progress: &Progress<'_>,
+    cancel: &CancelToken,
+) -> Result<DistributionSnapshot> {
+    progress(&tr!(
+        "services.opening_the_distribution_tab",
+        display_name = expected.display_name
+    ));
+    let result = (|| {
+        page.open_distribution(&expected.item_id, cancel)?;
+        let state = page.get_state(cancel)?;
+        Ok(DistributionSnapshot {
+            item_id: expected.item_id.clone(),
+            status_text: state.status_text,
+            visibility: Some(page.read_visibility(cancel)?),
+            error: None,
+        })
+    })();
+    item_read_outcome(
+        page,
+        &expected.item_id,
+        "配布タブの読み出し失敗",
+        result,
+        progress,
+        |error| DistributionSnapshot {
+            item_id: expected.item_id.clone(),
+            status_text: None,
+            visibility: None,
+            error: Some(error),
+        },
+    )
+}
+
+/// 読み出して正本と比べる（読み取りのみ）。正本に公開設定が無ければ比較は None
+pub fn diff_distribution(
+    page: &mut dyn DistributionPage,
+    expected: &ExpectedItem,
+    progress: &Progress<'_>,
+    cancel: &CancelToken,
+) -> Result<(DistributionSnapshot, Option<VisibilityComparison>)> {
+    let snapshot = pull_distribution(page, expected, progress, cancel)?;
+    let row = visibility::compare(expected, Some(&snapshot));
+    Ok((snapshot, row))
+}
+
+/// 公開設定が正本と違えば書き換えて下書き保存し、読み直して照合する。正本に公開設定が無ければ何も開かない。
+///
+/// 順序: 「配布」タブを開く → 今の値を読む（同じなら何もしない）→ 書き込み可否 → ラジオを切り替える（押せなければ止める）→
+/// 保存前の照合 → 書き込み可否 → 下書き保存 → 読み込み直して照合。失敗時はページのスナップショットを診断用に保存する
+pub fn push_distribution(
+    page: &mut dyn DistributionPage,
+    expected: &ExpectedItem,
+    progress: &Progress<'_>,
+    cancel: &CancelToken,
+) -> Result<DistributionPushResult> {
+    let result = push_distribution_core(page, expected, progress, cancel);
+    reported_push_failure(
+        page,
+        "push-distribution",
+        &expected.item_id,
+        result,
+        progress,
+    )
+}
+
+fn push_distribution_core(
+    page: &mut dyn DistributionPage,
+    expected: &ExpectedItem,
+    progress: &Progress<'_>,
+    cancel: &CancelToken,
+) -> Result<DistributionPushResult> {
+    let name = &expected.display_name;
+    let done = |updated| DistributionPushResult {
+        item_id: expected.item_id.clone(),
+        item_name: name.clone(),
+        updated,
+    };
+    let Some(wanted) = expected.visibility else {
+        return Ok(done(false));
+    };
+    progress(&tr!(
+        "services.opening_the_distribution_tab",
+        display_name = name
+    ));
+    page.open_distribution(&expected.item_id, cancel)?;
+    if page.read_visibility(cancel)? == wanted {
+        progress(&tr!("services.visibility_matches_the_source", name = name));
+        return Ok(done(false));
+    }
+
+    ensure_allowed(&page.get_state(cancel)?)?;
+    cancel.check()?;
+    progress(&tr!(
+        "services.updating_the_visibility",
+        name = name,
+        value = wanted.key()
+    ));
+    page.write_visibility(wanted, cancel)?;
+    ensure_visibility_matches(page, wanted, trs!("services.pre_save_check"), cancel)?;
+
+    ensure_allowed(&page.get_state(cancel)?)?;
+    progress(&tr!("services.saving_the_visibility_as_draft", name = name));
+    page.save_draft(cancel)?;
+
+    page.reload(cancel)?;
+    ensure_visibility_matches(page, wanted, trs!("services.post_save_check"), cancel)?;
+    progress(&tr!(
+        "services.visibility_saved_reloaded_and_confirmed",
+        name = name
+    ));
+    Ok(done(true))
+}
+
+fn ensure_visibility_matches(
+    page: &mut dyn DistributionPage,
+    wanted: Visibility,
+    phase: &str,
+    cancel: &CancelToken,
+) -> Result<()> {
+    let current = page.read_visibility(cancel)?;
+    if current == wanted {
+        return Ok(());
+    }
+    Err(Error::Dashboard(tr!(
+        "services.the_visibility_does_not_match_the_source",
+        current = current.key(),
+        expected = wanted.key(),
+        phase = phase
+    )))
+}
+
+// ── 新規作成 ──
+
+/// 新しいアイテムにするパッケージ（中身の検査は呼び出し側で済ませる）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewPackage {
+    /// パッケージ（ZIP）の絶対パス
+    pub path: PathBuf,
+    /// 進捗に出す名前
+    pub name: String,
+    /// 一覧の行と突き合わせる名前（manifest の生の値と、解決した全ロケールの値）
+    pub candidate_names: Vec<String>,
+}
+
+/// 作成したアイテム
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreatedItem {
+    pub item_id: String,
+    pub name: String,
+}
+
+/// パッケージから新しいアイテム（下書き）を作る。
+///
+/// 順序: 一覧を開いて全ページの行を読む → 同名の行と上限を確かめる → 追加ダイアログを開く → ファイルを設定する →
+/// 新しいアイテムの編集画面へ移るのを待つ → 移らなければ一覧の増分で判定する。
+/// ファイルを設定した後は取り消せないので、確かめられない失敗（中断を含む）はすべて `OutcomeUnknown` にする
+pub fn create_item(
+    page: &mut dyn CreatePage,
+    package: &NewPackage,
+    progress: &Progress<'_>,
+    cancel: &CancelToken,
+) -> Result<CreatedItem> {
+    let result = create_item_core(page, package, progress, cancel);
+    if let Err(e) = &result
+        && (e.is_dashboard() || matches!(e, Error::OutcomeUnknown(_)))
+        && *e != Error::LoginRequired
+    {
+        let shot = page.capture_diagnostics("create");
+        log(
+            &format!("create 失敗: {e}{}", log_shot_suffix(&shot)),
+            LogLevel::Error,
+        );
+        if let Some(s) = shot {
+            progress(&tr!(
+                "services.saved_a_page_snapshot_of_the_failure",
+                path = s
+            ));
+        }
+    }
+    result
+}
+
+fn create_item_core(
+    page: &mut dyn CreatePage,
+    package: &NewPackage,
+    progress: &Progress<'_>,
+    cancel: &CancelToken,
+) -> Result<CreatedItem> {
+    let name = &package.name;
+    progress(trs!("create.reading_the_item_list"));
+    page.open_list(cancel)?;
+    let before = page.read_list(cancel)?;
+    ensure_can_create(
+        &before.rows,
+        (before.used, before.limit),
+        &package.candidate_names,
+    )?;
+    let known: BTreeSet<String> = before.rows.iter().map(|r| r.item_id.clone()).collect();
+
+    page.prepare_upload(cancel)?;
+    cancel.check()?;
+    progress(&tr!("create.uploading_the_package", name = name));
+    // 設定すると取り消せないので、直前に画面を照合し直す（ここまでの失敗は「作られていない」）
+    page.check_upload_target(cancel)?;
+    // ここから先は取り消せない。設定の呼び出しが失敗しても、届いていたかもしれないので結果を確かめる
+    let upload_error = page.upload(&package.path, cancel).err();
+    let item_id = confirm_created(page, &known, upload_error.as_ref(), progress, cancel)?;
+    log(&format!("アイテムを作成: {item_id}"), LogLevel::Info);
+    Ok(CreatedItem {
+        item_id,
+        name: name.clone(),
+    })
+}
+
+/// ファイルを設定した後、できたアイテムの ID を確かめる
+fn confirm_created(
+    page: &mut dyn CreatePage,
+    known: &BTreeSet<String>,
+    upload_error: Option<&Error>,
+    progress: &Progress<'_>,
+    cancel: &CancelToken,
+) -> Result<String> {
+    let unknown = |detail: String| {
+        Error::OutcomeUnknown(tr!(
+            "create.the_result_is_unknown",
+            detail = redact(&detail)
+        ))
+    };
+    let rejection = match page.wait_for_new_item(known, cancel) {
+        Ok(UploadOutcome::Created(item_id)) => return Ok(item_id),
+        Ok(UploadOutcome::Rejected(message)) => Some(message),
+        Ok(UploadOutcome::TimedOut) => None,
+        Err(e) => return Err(unknown(e.message())),
+    };
+
+    // 画面が移らなかった。一覧を開き直して増えた ID を見る
+    progress(trs!("create.checking_the_item_list_again"));
+    let after = page
+        .open_list(cancel)
+        .and_then(|_| page.read_list(cancel))
+        .map_err(|e| unknown(e.message()))?;
+    match judge_new_items(known, &after.rows) {
+        NewItem::One(item_id) => Ok(item_id),
+        // 「作られなかった」と言い切るのは、拒否の表示を確認できたときだけ（表示が無ければ遅れて作られうる）
+        NewItem::NotCreated => Err(match rejection {
+            Some(detail) => Error::Dashboard(tr!(
+                "create.the_item_was_not_created",
+                detail = redact(&detail)
+            )),
+            None => unknown(
+                upload_error
+                    .map_or_else(|| tr!("create.no_upload_error_was_shown"), Error::message),
+            ),
+        }),
+        NewItem::Ambiguous(count) => Err(unknown(tr!(
+            "create.several_new_items_appeared",
+            count = count
+        ))),
+    }
 }

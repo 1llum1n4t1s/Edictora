@@ -209,6 +209,14 @@ impl ListingPage for FakeDashboard {
         panic!("画像の手順からカテゴリが書かれました");
     }
 
+    fn read_language(&mut self, _: &CancelToken) -> Result<String> {
+        panic!("画像の手順から言語が読まれました");
+    }
+
+    fn write_language(&mut self, _: &str, _: &CancelToken) -> Result<()> {
+        panic!("画像の手順から言語が書かれました");
+    }
+
     fn submit_for_review(
         &mut self,
         _: &mut SubmitConfirm<'_>,
@@ -312,6 +320,8 @@ fn item(slots: Vec<ExpectedSlot>) -> ExpectedItem {
         display_name: "テスト".to_string(),
         locales: Vec::new(),
         category: None,
+        language: None,
+        visibility: None,
         images: Some(ExpectedImages { slots }),
         privacy: None,
     }

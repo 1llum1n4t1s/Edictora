@@ -33,6 +33,9 @@ pub const PATCH_ALLOWED_KEYS: [&str; 8] = [
 /// `eula_policy/` の PATCH 本文のキーの許可リスト
 pub const POLICY_ALLOWED_KEYS: [&str; 1] = ["privacy_policy"];
 
+/// 新規作成（`POST addons/addon/`）の本文のキーの許可リスト
+pub const CREATE_ALLOWED_KEYS: [&str; 4] = ["name", "summary", "categories", "version"];
+
 /// 本文を作れない理由（技術的な内容。呼び出し側が人向けの文にする）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PatchError {
@@ -181,6 +184,66 @@ pub fn validate_patch_body(body: &Value, allowed: &[&str]) -> Result<(), PatchEr
         };
         if !ok {
             return Err(PatchError::BlankValue(key.clone()));
+        }
+    }
+    Ok(())
+}
+
+/// 新規作成の本文を組み立てる。`categories` は読み出し・更新と同じ v5 の平らな配列にする
+/// （addons-server の `CategoriesSerializerField` は配列と `{"firefox": [...]}` の両方を受ける）。
+/// `compatibility` と `default_locale` は送らない（manifest と AMO の既定に任せる）
+pub fn build_create_body(
+    names: &[(String, String)],
+    summaries: &[(String, String)],
+    categories: &[String],
+    upload: &str,
+    license: &str,
+) -> Result<Value, PatchError> {
+    let locales = |list: &[(String, String)]| {
+        Value::Object(
+            list.iter()
+                .map(|(code, text)| (code.clone(), Value::String(text.clone())))
+                .collect(),
+        )
+    };
+    let body = serde_json::json!({
+        "name": locales(names),
+        "summary": locales(summaries),
+        "categories": categories,
+        "version": { "upload": upload, "license": license },
+    });
+    validate_create_body(&body)?;
+    Ok(body)
+}
+
+/// 新規作成の本文の最終検査。キーは [`CREATE_ALLOWED_KEYS`] の 4 つがそろい、ほかは無く、空の値が無いこと
+pub fn validate_create_body(body: &Value) -> Result<(), PatchError> {
+    let Value::Object(map) = body else {
+        return Err(PatchError::NotAnObject);
+    };
+    if let Some(key) = map
+        .keys()
+        .find(|k| !CREATE_ALLOWED_KEYS.contains(&k.as_str()))
+    {
+        return Err(PatchError::ForbiddenKey(key.clone()));
+    }
+    let filled = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
+    for key in CREATE_ALLOWED_KEYS {
+        let value = map.get(key);
+        let object = value.and_then(Value::as_object);
+        let ok = match key {
+            "categories" => value
+                .and_then(Value::as_array)
+                .is_some_and(|list| !list.is_empty() && list.iter().all(filled)),
+            "version" => object.is_some_and(|o| {
+                o.len() == 2
+                    && o.get("upload").is_some_and(filled)
+                    && o.get("license").is_some_and(filled)
+            }),
+            _ => object.is_some_and(|o| !o.is_empty() && o.values().all(filled)),
+        };
+        if !ok {
+            return Err(PatchError::BlankValue(key.to_string()));
         }
     }
     Ok(())

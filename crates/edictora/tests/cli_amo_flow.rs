@@ -1,4 +1,4 @@
-//! `edictora amo <pull|diff|push>`（CliApp → amo::services → amo_api → WinHTTP）の結合テスト。
+//! `edictora amo <pull|diff|push|create>`（CliApp → amo::services・amo::create → amo_api → WinHTTP）の結合テスト。
 //!
 //! 相手は 127.0.0.1 の偽サーバーだけ（本物の AMO には繋がない。認証情報も架空の値）。Chrome は開かない。
 //! 偽サーバーは、アドオンの状態を持ち、PATCH・POST・DELETE を状態へ反映する（書いた後の読み直しが一致するように）。
@@ -776,11 +776,11 @@ mod push_guards {
     }
 
     #[test]
-    fn 公開中の拡張機能以外は4で書かない() {
+    fn 許可していない種類と状態は4で書かない() {
         for (label, patch) in [
             ("statictheme", json!({ "type": "statictheme" })),
             ("disabled", json!({ "is_disabled": true })),
-            ("nominated", json!({ "status": "nominated" })),
+            ("rejected", json!({ "status": "rejected" })),
         ] {
             let mut addon = base_addon();
             for (k, v) in patch.as_object().unwrap() {
@@ -1407,5 +1407,237 @@ mod images {
         assert_eq!(push.code, 0, "{}", push.err);
         assert!(fake.writes().is_empty());
         let _ = fake.connections.load(Ordering::SeqCst);
+    }
+}
+
+// ───── create ─────
+
+mod create {
+    use super::*;
+
+    const GUID: &str = "my-addon@example.com";
+    /// パスの中の GUID
+    const ENCODED: &str = "my-addon%40example.com";
+
+    /// manifest.json だけの無圧縮 ZIP（CRC は読まれないので 0）
+    fn package() -> Vec<u8> {
+        let name = b"manifest.json";
+        let manifest = json!({
+            "manifest_version": 3,
+            "name": "New Name",
+            "version": "1.0.0",
+            "browser_specific_settings": { "gecko": { "id": GUID } }
+        })
+        .to_string()
+        .into_bytes();
+        let mut common = vec![0u8; 12]; // フラグ・方式・時刻・日付・CRC
+        common.extend_from_slice(&(manifest.len() as u32).to_le_bytes());
+        common.extend_from_slice(&(manifest.len() as u32).to_le_bytes());
+        common.extend_from_slice(&(name.len() as u16).to_le_bytes());
+
+        let local = [
+            &b"PK\x03\x04\x14\x00"[..],
+            &common,
+            &[0; 2],
+            name,
+            &manifest,
+        ]
+        .concat();
+        let central = [
+            &b"PK\x01\x02\x14\x00\x14\x00"[..],
+            &common,
+            &[0; 16], // extra・comment・disk・属性・ローカルヘッダの位置
+            name,
+        ]
+        .concat();
+        let end = [
+            &b"PK\x05\x06\x00\x00\x00\x00\x01\x00\x01\x00"[..],
+            &(central.len() as u32).to_le_bytes(),
+            &(local.len() as u32).to_le_bytes(),
+            &[0; 2],
+        ]
+        .concat();
+        [local, central, end].concat()
+    }
+
+    /// 作成前は 404。作成の要求には `created` を返し、その後の要求は標準の偽 AMO（`my-addon`）に回す
+    fn create_handler(
+        shared: Shared,
+        created: impl Fn() -> Reply + Send + Sync + 'static,
+    ) -> impl Fn(&Recorded) -> Reply + Send + Sync + 'static {
+        let standard = amo_handler(shared, no_inject);
+        let exists = AtomicUsize::new(0);
+        let polls = AtomicUsize::new(0);
+        move |r: &Recorded| {
+            let path = r.path.split('?').next().unwrap();
+            match (r.method.as_str(), path) {
+                ("GET", p)
+                    if p.ends_with(&format!("/{ENCODED}/"))
+                        && exists.load(Ordering::SeqCst) == 0 =>
+                {
+                    status_of(404, r#"{"detail":"not found"}"#)
+                }
+                ("POST", "/api/v5/addons/upload/") => status_of(201, r#"{"uuid":"abc123"}"#),
+                ("GET", "/api/v5/addons/upload/abc123/") => {
+                    // 1 回目は検証中
+                    let done = polls.fetch_add(1, Ordering::SeqCst) > 0;
+                    ok(json!({ "uuid": "abc123", "processed": done, "valid": done }))
+                }
+                ("POST", "/api/v5/addons/addon/") => {
+                    exists.store(1, Ordering::SeqCst);
+                    created()
+                }
+                ("PATCH", p) if p.contains("/versions/") => ok(json!({})),
+                _ => {
+                    let mut r = r.clone();
+                    r.path = r.path.replace(ENCODED, ADDON);
+                    standard(&r)
+                }
+            }
+        }
+    }
+
+    fn create(dir: &str, fake: &Fake, extra: &[&str]) -> Run {
+        let work = work_dir(dir);
+        std::fs::create_dir_all(&work).unwrap();
+        let package_path = work.join("addon.xpi");
+        std::fs::write(&package_path, package()).unwrap();
+        let config = json!({ "amoAddons": [{
+            "addon": GUID,
+            "categories": ["bookmarks"],
+            "locales": { "en-US": { "name": "New Name", "summary": "Does a thing." } }
+        }] });
+        let mut args = vec![
+            "create",
+            "--item",
+            GUID,
+            "--package",
+            package_path.to_str().unwrap(),
+            "--license",
+            "MPL-2.0",
+            "--yes",
+        ];
+        args.extend_from_slice(extra);
+        amo(dir, fake, &config, &args)
+    }
+
+    fn new_store() -> Shared {
+        let mut addon = base_addon();
+        addon["status"] = json!("nominated");
+        store(addon)
+    }
+
+    fn created_reply() -> Reply {
+        status_of(
+            201,
+            &json!({
+                "guid": GUID, "id": 4242, "slug": ADDON, "status": "nominated",
+                "version": { "version": "1.0.0" }
+            })
+            .to_string(),
+        )
+    }
+
+    #[test]
+    fn アップロードから作成とソース添付と掲載情報の書き込みまで進む() {
+        let dir = "amo-flow-create";
+        let shared = new_store();
+        let fake = Fake::start(create_handler(shared.clone(), created_reply));
+        let source = work_dir(dir).join("source.tar.gz");
+        std::fs::create_dir_all(work_dir(dir)).unwrap();
+        std::fs::write(&source, b"source").unwrap();
+
+        let run = create(dir, &fake, &["--source", source.to_str().unwrap()]);
+
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert!(run.out.contains("nominated"), "{}", run.out);
+        let writes = fake.writes();
+        let lines: Vec<String> = writes
+            .iter()
+            .map(|r| format!("{} {}", r.method, r.path))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "POST /api/v5/addons/upload/".to_string(),
+                "POST /api/v5/addons/addon/".to_string(),
+                format!("PATCH /api/v5/addons/addon/{ENCODED}/versions/v1.0.0/"),
+                format!("PATCH /api/v5/addons/addon/{ENCODED}/"),
+            ]
+        );
+        assert!(writes[0].is_multipart() && writes[2].is_multipart());
+        assert_eq!(
+            writes[1].json_body(),
+            json!({
+                "name": { "en-US": "New Name" },
+                "summary": { "en-US": "Does a thing." },
+                "categories": ["bookmarks"],
+                "version": { "upload": "abc123", "license": "MPL-2.0" }
+            })
+        );
+        assert_eq!(current_name(&shared), "New Name");
+    }
+
+    #[test]
+    fn 作成の要求が500なら6で後の要求を送らない() {
+        let fake = Fake::start(create_handler(new_store(), || status_of(500, "{}")));
+
+        let run = create("amo-flow-create-500", &fake, &[]);
+
+        assert_eq!(run.code, 6, "{}", run.err);
+        assert!(run.err.contains("amo pull --item"), "{}", run.err);
+        assert_eq!(
+            fake.lines().last().map(String::as_str),
+            Some("POST /api/v5/addons/addon/")
+        );
+    }
+
+    #[test]
+    fn パッケージのgecko_idがitemと違えば通信せず2() {
+        let dir = "amo-flow-create-other-id";
+        let fake = Fake::start(create_handler(new_store(), created_reply));
+        let work = work_dir(dir);
+        std::fs::create_dir_all(&work).unwrap();
+        let package_path = work.join("addon.xpi");
+        std::fs::write(&package_path, package()).unwrap();
+        let other = "other@example.com";
+        let config = json!({ "amoAddons": [{
+            "addon": other,
+            "categories": ["bookmarks"],
+            "locales": { "en-US": { "name": "New Name", "summary": "Does a thing." } }
+        }] });
+
+        let run = amo(
+            dir,
+            &fake,
+            &config,
+            &[
+                "create",
+                "--item",
+                other,
+                "--package",
+                package_path.to_str().unwrap(),
+                "--license",
+                "MPL-2.0",
+                "--yes",
+            ],
+        );
+
+        assert_eq!(run.code, 2, "{}", run.err);
+        assert!(run.err.contains(GUID), "{}", run.err);
+        assert!(fake.lines().is_empty());
+    }
+
+    #[test]
+    fn 既にあるguidは4で何も送らない() {
+        let fake = Fake::start(|_: &Recorded| ok(base_addon()));
+
+        let run = create("amo-flow-create-exists", &fake, &[]);
+
+        assert_eq!(run.code, 4, "{}", run.err);
+        assert_eq!(
+            fake.lines(),
+            [format!("GET /api/v5/addons/addon/{ENCODED}/")]
+        );
     }
 }

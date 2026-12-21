@@ -22,10 +22,11 @@ Il s'exécute sous la forme d'un unique outil en ligne de commande (`edictora.ex
 - **pull** : lit les valeurs actuelles du tableau de bord (description, URL officielle, URL de la page d'accueil et URL d'assistance). Lecture seule.
 - **diff** : affiche les différences avec vos fichiers sources. Lecture seule, et commande par défaut.
 - **push** : réécrit uniquement les champs qui diffèrent, **les enregistre en brouillon**, puis recharge la page et compare les valeurs enregistrées à vos fichiers sources.
-- **Images** : si un élément a `images` dans la configuration, `pull`, `diff` et `push` gèrent aussi ses images de fiche (icône de la boutique, captures d'écran, petite tuile promotionnelle et marquee). Limitez-les avec `--only text|images|privacy` et `--image-scope all|global|localized`.
+- **Images** : si un élément a `images` dans la configuration, `pull`, `diff` et `push` gèrent aussi ses images de fiche (icône de la boutique, captures d'écran, petite tuile promotionnelle et marquee). Limitez-les avec `--only text|images|privacy|distribution` et `--image-scope all|global|localized`.
 - **Onglet Confidentialité** : si un élément a `privacy` dans la configuration, `pull`, `diff` et `push` gèrent aussi l'onglet « Confidentialité » du tableau de bord (Privacy practices : description de l'objectif unique, justification de chaque permission et déclaration d'utilisation des données). Limitez-les avec `--only privacy`. Enregistré uniquement comme brouillon ; jamais soumis à l'examen.
 - **submit** : envoie un élément pour examen. Il ne modifie pas le paramètre « publier automatiquement après examen ».
-- **amo** : sans ouvrir Chrome, gère les fiches des modules Firefox via l'API v5 d'AMO (`amo pull` / `amo diff` / `amo push` ; les écritures exigent exactement un `--item` et `--yes`).
+- **create** : crée un nouvel article (brouillon) du CWS à partir d’un paquet (ZIP) ; exige `--package` et `--yes` ([Créer un nouvel article](#créer-un-nouvel-article-create)).
+- **amo** : sans ouvrir Chrome, gère les fiches des modules Firefox via l'API v5 d'AMO (`amo pull` / `amo diff` / `amo push`, et de nouveaux modules avec `amo create` ; les écritures exigent exactement un `--item` et `--yes`).
 - **api** : appelle directement l'API du Chrome Web Store sans ouvrir Chrome (envoi, publication, état, statistiques, etc. ; les écritures exigent `--yes`).
 - **login** : ouvre Chrome avec le profil dédié pour que vous puissiez vous connecter vous-même à Google.
 - **update** : télécharge et installe une version plus récente, s'il y en a une. Si vous avez installé Edictora avec Setup, la commande s'exécute aussi automatiquement à l'ouverture de votre session Windows ; la version Portable se met à jour manuellement avec `current\edictora.exe update`.
@@ -114,6 +115,22 @@ Ajoutez `category` à un élément pour lire, comparer et enregistrer la catégo
 - Un élément peut avoir `category` sans `locales` (catégorie uniquement).
 - Ne fonctionne que lorsque le tableau de bord est affiché en japonais (les libellés anglais ne sont pas vérifiés).
 
+#### Langue (articles sans `_locales`, facultatif)
+
+Si le paquet n’a pas de `_locales`, la langue de la fiche se choisit dans le champ Langue du tableau de bord. Avec `language` sur l’article (une valeur d’option comme `ja`, `en` ou `en_US`), elle peut être lue, comparée et enregistrée en brouillon. **Sans elle, le champ n’est pas touché.**
+
+```jsonc
+"language": "ja"
+```
+
+- Elle fait partie de `--only text` et `--locale` ne la filtre pas. Si vous écrivez `locales`, seule cette même langue est admise (`en_US` correspond à `en-US`).
+- `push` définit la langue avant la fiche. Elle ne s’applique pas aux articles avec `_locales` (arrêt sans rien modifier).
+- Modification uniquement avec le tableau de bord en japonais.
+
+#### Visibilité (facultatif)
+
+Avec `visibility` (`public` ou `unlisted`) sur l’article, la visibilité de l’onglet Distribution peut être lue, comparée et enregistrée en brouillon. **Sans elle, rien n’est touché.** Les tarifs et les régions ne sont pas gérés. `private` n’est pas accepté (code de sortie 2). `--only distribution` permet de cibler. Fonctionne uniquement avec le tableau de bord en japonais.
+
 #### Images de la fiche (facultatif)
 
 Ajoutez `images` à un élément pour gérer ses images. Comme pour les autres champs, **les clés que vous n'écrivez pas ne sont jamais touchées**. Les chemins sont relatifs à `baseDir`.
@@ -190,6 +207,17 @@ Chrome s'ouvre avec le profil dédié. Connectez-vous-y à Google et ouvrez le t
 - Il attend jusqu'à 10 minutes par défaut. Utilisez `--wait <minutes>` pour définir une durée de 1 à 120 minutes.
 - Edictora ne manipule jamais votre mot de passe ni vos codes de vérification ; vous les saisissez vous-même.
 
+#### Créer un nouvel article (`create`)
+
+```powershell
+edictora create --package build\extension.zip --yes
+```
+
+- Envoie un paquet Manifest V3 (ZIP), crée un article en brouillon et affiche le nouvel ID et les étapes suivantes (ajouter `itemId` à `items[]` → `push` → `submit`). Le fichier de configuration n’est pas modifié. `--item`, `--locale` et `--only` ne sont pas acceptés.
+- **Un brouillon ne peut être ni supprimé ni annulé.** Si un article du même nom existe ou si la limite est atteinte, rien n’est créé et le code de sortie est 4.
+- Le code 6 signifie qu’après l’envoi du fichier, la création ne peut pas être confirmée. **Ne relancez pas `create`** ; vérifiez la liste dans le tableau de bord et, si le brouillon y figure, ajoutez son ID à `items[]`.
+- Fonctionne uniquement avec le tableau de bord en japonais. Indisponible via MCP.
+
 ### 3. Comparer et mettre à jour
 
 ```powershell
@@ -206,9 +234,9 @@ edictora submit --item <id> --yes               # Submit one item for review
 | 1 | Erreur d'exécution (échec d'une opération sur le tableau de bord, vérification non concordante, même profil Chrome utilisé par un autre edictora, etc.) |
 | 2 | Arguments ou configuration non valides, ou variables d'environnement `CWS_*` de `api` / `AMO_JWT_*` de `amo` absentes ou non valides (Chrome n'est pas ouvert) |
 | 3 | Différences détectées (`diff`, ou `push` sans `--yes`) |
-| 4 | Écriture interrompue (examen en attente, ou état impossible à déterminer ; avec `amo`, pas une extension publique et activée : vérifiez avec `amo diff`) |
+| 4 | Écriture interrompue (examen en attente, ou état impossible à déterminer ; avec `amo`, pas une extension activée au statut public, en attente d'examen ou incomplet : vérifiez avec `amo diff` ; avec `amo create`, le GUID existe déjà ; avec `create`, un article du même nom existe ou la limite est atteinte) |
 | 5 | Connexion requise (l'attente automatique de connexion n'a pas abouti, ou la session a expiré en cours de travail ; en relançant la commande, une fenêtre de connexion s'ouvre si nécessaire) |
-| 6 | Résultat inconnu ou appliqué en partie seulement (écritures de `api` et `amo` uniquement ; vérifiez avec `api status` / `amo diff` avant de réessayer) |
+| 6 | Résultat inconnu ou appliqué en partie seulement (écritures de `api` et `amo`, et `create` ; vérifiez avec `api status` / `amo diff` / la liste du tableau de bord avant de réessayer) |
 | 130 | Interrompu (Ctrl+C) |
 
 La progression est envoyée sur la sortie d'erreur standard et les résultats sur la sortie standard.
@@ -350,9 +378,10 @@ Si vous utilisez une passerelle MCP (comme Toolport), enregistrez la même comma
 - `name` et `summary` acceptent une chaîne ou le même objet `file` / `sectionStart` / `sectionEnd` que `description`. `description` et `privacyPolicy` sont traités comme du texte brut : les symboles Markdown sont échappés pour s'afficher tels quels, et les URL qu'AMO transforme en liens restent considérées comme identiques.
 - L'authentification utilise les variables d'environnement `AMO_JWT_ISSUER` et `AMO_JWT_SECRET` (votre clé d'API AMO). Le point de terminaison ne peut pas être changé. Si elles manquent ou sont invalides, l'exécution s'arrête avec le code 2 avant toute requête. Un JWT est créé par requête et n'est jamais envoyé lors du téléchargement des images.
 - `pull` et `diff` affichent seulement. `diff` renvoie 3 s'il y a des différences et 1 si un champ n'est pas comparable (par exemple une icône servie dans une autre taille).
-- `push` exige exactement un `--item` et `--yes`, lit et compare toujours d'abord, et n'écrit que dans les extensions publiques et non désactivées (sinon code 4). Ordre : champs, politique de confidentialité, captures d'écran (créer, réordonner, supprimer le reste), icône ; puis relecture pour vérifier. **AMO peut publier ces écritures immédiatement, sans examen.**
+- `push` exige exactement un `--item` et `--yes`, lit et compare toujours d'abord, et n'écrit que dans les extensions non désactivées au statut public, en attente d'examen ou incomplet (sinon code 4). Ordre : champs, politique de confidentialité, captures d'écran (créer, réordonner, supprimer le reste), icône ; puis relecture pour vérifier. **AMO peut publier ces écritures immédiatement, sans examen.**
 - Le code 6 (résultat inconnu ou appliqué en partie) signifie qu'il faut lancer `edictora amo diff` avant de réessayer. Les écritures ne sont jamais réessayées automatiquement.
-- Pas encore vérifié avec l'API AMO réelle (par exemple suppression des aperçus, hôtes d'images, réduction de l'icône).
+- `amo create --item <guid> --package <fichier> --license <slug> [--source <archive>] --yes` crée un nouveau module référencé (listed) (cela soumet sa première version à l'examen), puis écrit la fiche comme `push`. L'entrée de configuration dont `addon` est ce GUID doit avoir `categories` et une langue avec `name` et `summary` ; le `manifest.json` du paquet doit déclarer le même `browser_specific_settings.gecko.id`. `--source` (`.zip`, `.tar.gz`, `.tgz`, `.tar.bz2`) joint le code source, qu'AMO exige pour du code empaqueté ou minifié. Un GUID existant arrête avec le code 4 ; après le code 6, vérifiez d'abord avec `edictora amo pull`.
+- Pas encore vérifié avec l'API AMO réelle (par exemple suppression des aperçus, hôtes d'images, réduction de l'icône et l'ensemble d'`amo create`).
 
 ## Protections
 

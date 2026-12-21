@@ -72,7 +72,7 @@ pub struct ElementInfo {
     pub checked: Option<bool>,
     /// aria-expanded の値（"true"/"false"。属性が無ければ None）。コンボボックスの開閉判定に使う
     pub expanded: Option<String>,
-    /// `fileInput` のみ: accept 属性
+    /// `fileInput` / `dialogFileInput` のみ: accept 属性
     pub accept: String,
     /// `fileInput` のみ: スロットの中の画像（画面の並び順）
     pub images: Vec<PageImage>,
@@ -80,7 +80,7 @@ pub struct ElementInfo {
     /// `listboxOption` では、所属する一覧の枠の大きさ（閉じている間は 0）
     pub width: i32,
     pub height: i32,
-    /// `listboxOption` のみ: `data-value` 属性（無ければ空）
+    /// `listboxOption` は `data-value` 属性、`itemRow` は行のリンクの href（無ければ空）
     pub data_value: String,
     /// `listboxOption` のみ: aria-selected（"true" / "false" 以外・無ければ None）
     pub selected: Option<bool>,
@@ -722,9 +722,15 @@ fn remove_white_space(s: &str) -> String {
 // ───────── 掲載画像・「プライバシー」タブ・カテゴリ（主題ごとのファイルへ分けたもの。公開の道筋は変えない）─────────
 
 mod category;
+mod create;
+mod distribution;
 mod images;
+mod language;
 mod privacy;
 
 pub use category::*;
+pub use create::*;
+pub use distribution::*;
 pub use images::*;
+pub use language::*;
 pub use privacy::*;

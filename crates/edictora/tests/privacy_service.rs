@@ -244,6 +244,8 @@ fn item(privacy: ExpectedPrivacy) -> ExpectedItem {
         locales: Vec::new(),
         images: None,
         category: None,
+        language: None,
+        visibility: None,
         privacy: Some(privacy),
     }
 }

@@ -11,7 +11,8 @@ Firefox アドオン（addons.mozilla.org = AMO）の掲載情報を、各リポ
 ## 入口
 
 - CLI: `edictora amo pull|diff|push [--item <addon>]... [--locale <code>]... [--config <file>]`。`push` は `--item` をちょうど 1 件と `--yes` が必須。`--item` は設定の `addon` と大文字小文字を区別せず照合する（省略すると設定の全アドオン。`push` では不可）。`--locale` が絞るのは `locales[]` だけ（カテゴリ・タグ・画像は対象のまま）。
-- MCP: `edictora_amo_pull` / `edictora_amo_diff` / `edictora_amo_push`（`push` は `item` と `confirm: true` が必須）。CLI の引数を作って `CliApp::run` を呼ぶだけの薄い皮（[MCP サーバー](mcp-server.md)）。
+- CLI（新規作成）: `edictora amo create --item <guid> --package <file> --license <slug> [--source <archive>] --yes [--config <file>]`。`--locale` は使えない（[新規作成](#新規作成amo-create)）。
+- MCP: `edictora_amo_pull` / `edictora_amo_diff` / `edictora_amo_push`（`push` は `item` と `confirm: true` が必須）。CLI の引数を作って `CliApp::run` を呼ぶだけの薄い皮（[MCP サーバー](mcp-server.md)）。`create` の MCP ツールは無い。
 - `config::load` の直後（プロファイルのロックの前）で分岐し、実行中ロックは共有だけを取る（`api` と同じ経路）。
 
 ## モジュール
@@ -25,10 +26,12 @@ Firefox アドオン（addons.mozilla.org = AMO）の掲載情報を、各リポ
 | `amo/expected.rs` | 設定から期待値（正本ファイルの読み出しを含む）を作る |
 | `amo/compare.rs` | 欄・ロケールごとの比較と差分（画像は画素ダイジェスト） |
 | `amo/plain_body.rs` | `description`・`privacy_policy` の平文と AMO の表現の変換 |
-| `amo/gate.rs` | 書き込み可否の許可リスト（種類 `extension`・状態 `public`・`is_disabled` でない） |
-| `amo/patch.rs` | PATCH 本文の組み立て（許可リスト以外のキーは作れない） |
+| `amo/gate.rs` | 書き込み可否の許可リスト（種類 `extension`・状態 `public`・`nominated`・`incomplete`・`is_disabled` でない） |
+| `amo/patch.rs` | PATCH・作成の本文の組み立て（許可リスト以外のキーは作れない） |
 | `amo/screenshots.rs` | スクリーンショットの作成・並べ替え・削除の計画（純粋関数） |
 | `amo/services.rs` | pull / diff / push の手順 |
+| `amo/create.rs` | `create` の通信前の検査と、アップロードから作成・ソース添付までの手順 |
+| `package/zip.rs` / `manifest.rs` | パッケージから manifest.json・`_locales` を読む |
 
 引数の解釈は `cli/amo_args.rs`（形式の誤りは通信の前に終了コード 2）、実行と出力の整形は `cli/amo.rs`。
 
@@ -43,7 +46,21 @@ Firefox アドオン（addons.mozilla.org = AMO）の掲載情報を、各リポ
 
 できる: `name`・`summary`・`description`・`homepage`・`support_url`・`support_email`（ロケールごと）、`categories`・`tags`、`eula_policy/` の `privacy_policy`、スクリーンショット（画像・順序・キャプション）、アイコン。
 
-できない（設計上どこからも書かない）: `is_disabled`・`slug`・`default_locale`・`requires_payment`・`is_experimental`・`contributions_url`・`developer_comments`、バージョンのアップロード・審査への送信・公開状態の変更。書き込みの欄は `amo/patch.rs` の許可リストだけで、最終の関門が許可リスト以外のキーを拒否する。値が空・null の欄は決して送らない（欄の削除になるため）。
+できない（設計上どこからも書かない）: `is_disabled`・`slug`・`default_locale`・`requires_payment`・`is_experimental`・`contributions_url`・`developer_comments`。`amo create` の新規作成のときだけ最初のバージョンを listed で送る（作成＝審査待ち）。既存アドオンへのバージョン追加と公開状態の変更はしない。書き込みの欄は `amo/patch.rs` の許可リストだけで、最終の関門が許可リスト以外のキーを拒否する。値が空・null の欄は決して送らない（欄の削除になるため）。
+
+## 新規作成（`amo create`）
+
+公式の文書（[addons.html](https://mozilla.github.io/addons-server/topics/api/addons.html) の Create・Upload・Version の節）と addons-server の実装に合わせる。
+
+1. `GET addons/addon/<guid>/` で GUID が未使用（404）であることを確かめる。
+2. `POST addons/upload/`（multipart の `upload` と `channel=listed`）。ファイル名は固定（`addon.xpi` / `addon.zip`）。
+3. `GET addons/upload/<uuid>/` を 3 秒おきに、300 秒まで繰り返し、`processed` かつ `valid` で先へ進む。
+4. `POST addons/addon/` に `{"name": {...}, "summary": {...}, "categories": [...], "version": {"upload": <uuid>, "license": <slug>}}`。`categories` は読み出し・更新と同じ v5 の平らな配列（addons-server の `addons/fields.py` の `CategoriesSerializerField.to_internal_value` は配列と `{"firefox": [...]}` の両方を受ける。2026-12-21 に原文で確認）。`name`・`summary` は設定の全ロケール。`default_locale` と `compatibility` は送らない。
+5. 応答の `guid` が `--item` と一致することを確かめ、`guid`・`id`・`slug`・`status`・`version` を表示する。
+6. `--source` があれば `PATCH addons/addon/<guid>/versions/v<version>/` に multipart の `source`（`source` は作成時の `version` には指定できない）。
+7. `push` と同じ手順で `description`・URL・`support_email`・`tags`・プライバシーポリシー・スクリーンショット・アイコンを書き、読み直して照合する。
+
+アップロードの送信は全体の期限を 600 秒にする（ほかの書き込みは 60 秒）。終了コードは [AMO の書き込みの安全策](../agents/amo-write-safety.md)。
 
 ## 正本の指定
 
@@ -76,6 +93,16 @@ AMO は `icon_url` と `icons`（幅ごとの URL）を返す。正本の幅と�
 - AMO がプレビュー・アイコンを再エンコードするか（再エンコードされると画素ダイジェストが一致せず、書いた直後の読み直しが 6 になる）
 - `icons["128"]` が正本と画素まで一致するか
 - 書き込みの上限（1 分あたり 20 回／利用者）の正確な値
-- 掲載情報の変更が審査を通さず公開される範囲（拡張機能・状態 `public` 以外は書かないので、実害は公開済みの拡張機能の掲載情報に限る）
+- 掲載情報の変更が審査を通さず公開される範囲（書くのは有効な拡張機能で状態が `public`・`nominated`・`incomplete` のものだけなので、公開中への実害は公開済みの拡張機能の掲載情報に限る）
+- `create` は実 API で一度も実行していない。特に次の点:
+  - 作成直後の `status`（`nominated` を想定。`push` の許可状態に入っていないと手順 7 が 6 になる）
+  - `compatibility` を省略したときの扱い
+  - `categories` の平らな配列が実 API で通るか（サーバーのソースでは受ける）
+  - 4xx の応答本文の形
+  - 検証にかかる時間（上限 300 秒で足りるか）
+  - `source` の大きさの上限（200 MB としている）
+  - 削除済みの GUID を作り直せるか
+  - JWT の有効期限（60 秒）より長くかかるアップロードが通るか
+  - 作成されるアドオンの既定ロケール。設定にそのロケールの `name`・`summary` が無いと、手順 7 が 6 になる
 
 初めての実行は利用者の確認のうえで、1 件ずつ `amo diff` で確かめてから行う。

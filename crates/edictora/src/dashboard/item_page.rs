@@ -1,5 +1,5 @@
-//! アイテムの編集画面（ストアの掲載情報・画像・「プライバシー」タブ）を CDP で操作する [`ListingPage`] / [`ImagePage`] /
-//! [`PrivacyPage`] 実装（C# の `DashboardItemPage`）。
+//! アイテムの編集画面（ストアの掲載情報・画像・「プライバシー」タブ・「配布」タブ）を CDP で操作する [`ListingPage`] /
+//! [`ImagePage`] / [`PrivacyPage`] / [`DistributionPage`] 実装（C# の `DashboardItemPage`）。
 //!
 //! 2026-11-13 の検証（DESIGN.md）で確かめた操作手順をそのまま使う。
 //! - 操作の前に毎回 Emulation.setFocusEmulationEnabled を行う（ウィンドウを前面には出さない）
@@ -19,16 +19,20 @@ use crate::cancel::CancelToken;
 use crate::cdp::CdpPage;
 use crate::dashboard::page_scripts::{self as scripts, kinds};
 use crate::dashboard::selectors::{self as sel, ElementInfo};
-use crate::dashboard::text::{CategoryText, DashboardLang, DashboardText, PrivacyText};
+use crate::dashboard::text::{
+    CategoryText, DashboardLang, DashboardText, DistributionText, PrivacyText,
+};
 use crate::dashboard::urls;
 use crate::dashboard::write_gate::ItemPageState;
 use crate::dashboard::{
-    EditorPage, ImagePage, ListingPage, LocaleSwitch, PageImage, PrivacyPage, SubmitConfirm,
-    SubmitDialogInfo, SubmitResult,
+    DistributionPage, EditorPage, ImagePage, ListingPage, LocaleSwitch, PageImage, PrivacyPage,
+    SubmitConfirm, SubmitDialogInfo, SubmitResult,
 };
 use crate::error::{Error, Result};
 use crate::images::ImageSlot;
+use crate::listing::language::{self, PLACEHOLDER_VALUE as NO_LANGUAGE};
 use crate::listing::text_diff::first_difference_position;
+use crate::listing::visibility::Visibility;
 use crate::listing::{FieldValues, ListingField};
 use crate::logging::{LogLevel, log, redact_diagnostics};
 use crate::privacy::{DataKind, ExpectedPrivacy, PrivacyField, PrivacyReading};
@@ -45,14 +49,16 @@ enum Tab {
     Listing,
     /// 「プライバシー」（`open_privacy` で開く）
     Privacy,
+    /// 「配布」（画面の見出しは「販売地域」。`open_distribution` で開く）
+    Distribution,
 }
 
-/// 編集画面の操作
+/// 編集画面の操作。一覧と新規追加（`create_page`）も、表示言語の判定・クリック・要素の収集をここから借りる
 pub struct DashboardItemPage<'a> {
-    page: &'a CdpPage,
-    publisher_id: String,
+    pub(super) page: &'a CdpPage,
+    pub(super) publisher_id: String,
     /// 設定の `googleAccount`。編集画面・プライバシー タブへ移るときも `authuser` を付け、別のアカウントへ戻らないようにする
-    google_account: Option<String>,
+    pub(super) google_account: Option<String>,
     item_id: Option<String>,
     diagnostics_dir: PathBuf,
     /// 今の画面の表示言語の文言セット（open_item / reload で判定する。判定前は None）
@@ -81,7 +87,7 @@ impl<'a> DashboardItemPage<'a> {
     }
 
     /// 判定済みの文言セット（判定前に要素を探そうとしたらエラー。推測で日本語を使わない）
-    fn t(&self) -> Result<&'static DashboardText> {
+    pub(super) fn t(&self) -> Result<&'static DashboardText> {
         self.text.ok_or_else(|| {
             Error::Dashboard(tr!("dashboard.the_dashboard_display_language_has_not_been"))
         })
@@ -93,7 +99,7 @@ impl<'a> DashboardItemPage<'a> {
     /// 案内通知の語はそのときの言語のもので固定されるため。
     /// 読み込み直後は lang がまだ空のことがあるので、空でなくなるまで上限つきで待つ。
     /// 空でない値が日本語・英語以外なら、待たずに止める（推測しない）。
-    fn detect_language(&mut self, cancel: &CancelToken) -> Result<()> {
+    pub(super) fn detect_language(&mut self, cancel: &CancelToken) -> Result<()> {
         self.text = None;
         let mut last = String::new();
         // 空のままなら、下の判定が日本語の文言セットにする（英語対応の前と同じ）。
@@ -185,7 +191,13 @@ impl<'a> DashboardItemPage<'a> {
     }
 
     /// 要素を画面内へスクロールし、中心を実際のマウス入力でクリックする
-    fn click(&self, kind: &str, index: i32, what: &str, cancel: &CancelToken) -> Result<()> {
+    pub(super) fn click(
+        &self,
+        kind: &str,
+        index: i32,
+        what: &str,
+        cancel: &CancelToken,
+    ) -> Result<()> {
         let t = self.t()?;
         self.page.prepare_for_input(cancel)?;
 
@@ -218,7 +230,7 @@ impl<'a> DashboardItemPage<'a> {
         self.page.click_at(x, y, cancel)
     }
 
-    fn collect(&self, kind: &str, cancel: &CancelToken) -> Result<Vec<ElementInfo>> {
+    pub(super) fn collect(&self, kind: &str, cancel: &CancelToken) -> Result<Vec<ElementInfo>> {
         Ok(sel::parse_elements(
             &self.evaluate(&scripts::collect(self.t()?, kind), cancel)?,
         ))
@@ -249,7 +261,7 @@ impl<'a> DashboardItemPage<'a> {
         ))
     }
 
-    fn dialogs(&self, cancel: &CancelToken) -> Result<Vec<String>> {
+    pub(super) fn dialogs(&self, cancel: &CancelToken) -> Result<Vec<String>> {
         Ok(sel::parse_strings(
             &self.evaluate(&scripts::dialogs(self.t()?), cancel)?,
         ))
@@ -298,6 +310,7 @@ impl<'a> DashboardItemPage<'a> {
             && match self.tab {
                 Tab::Listing => urls::is_edit_page_of(url.as_deref(), &item_id),
                 Tab::Privacy => urls::is_privacy_page_of(url.as_deref(), &item_id),
+                Tab::Distribution => urls::is_distribution_page_of(url.as_deref(), &item_id),
             };
         if !on_item {
             return Err(Error::Dashboard(tr!(
@@ -336,6 +349,60 @@ impl<'a> DashboardItemPage<'a> {
     /// ページ内スクリプトが固定の印で投げた例外（要素が消えた）は、ここで利用者向けの文に直す
     fn evaluate(&self, expression: &str, cancel: &CancelToken) -> Result<Value> {
         self.page.evaluate(expression, cancel).map_err(page_error)
+    }
+
+    /// 掲載文の言語の指定欄（`_locales` のあるアイテムなど、無ければ None）。
+    /// 読み込み直後は選択がプレースホルダーのままのことがあるので、上限（8 秒）まで待ってから判断する
+    fn language_field(&self, cancel: &CancelToken) -> Result<Option<sel::LanguageField>> {
+        let t = self.t()?;
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            cancel.check()?;
+            let options = self.collect(kinds::LISTBOX_OPTION, cancel)?;
+            match sel::language_field(t, &options) {
+                Ok(Some(field)) if field.selected == NO_LANGUAGE && Instant::now() < deadline => {
+                    cancel.sleep(POLL_INTERVAL)?;
+                }
+                Err(_) if Instant::now() < deadline => cancel.sleep(POLL_INTERVAL)?,
+                other => return other,
+            }
+        }
+    }
+
+    /// 言語の指定欄の選択が `value` で、一覧が閉じているか
+    fn language_settled(&self, value: &str, cancel: &CancelToken) -> Result<bool> {
+        let options = self.collect(kinds::LISTBOX_OPTION, cancel)?;
+        let Some(field) = sel::language_field(self.t()?, &options)? else {
+            return Ok(false);
+        };
+        Ok(field.selected == value && !sel::language_list_visible(&options, field.group))
+    }
+
+    /// 「配布」タブの文言（日本語の画面だけ）
+    fn distribution_text(&self) -> Result<&'static DistributionText> {
+        self.t()?.distribution.as_ref().ok_or_else(|| {
+            Error::Dashboard(tr!(
+                "dashboard.distribution_is_only_supported_on_a_japanese_dashboard"
+            ))
+        })
+    }
+
+    /// 「配布」タブの公開・限定公開のラジオが描画されるまで待つ
+    fn wait_for_distribution_ready(&self, cancel: &CancelToken) -> Result<()> {
+        let d = self.distribution_text()?;
+        let item = self.item_label();
+        poll(
+            || {
+                let radios = self.collect(kinds::RADIO, cancel)?;
+                Ok([Visibility::Public, Visibility::Unlisted]
+                    .into_iter()
+                    .all(|v| sel::pick_visibility_radio(d, &radios, v).is_ok())
+                    .then_some(()))
+            },
+            Duration::from_secs(45),
+            &tr!("dashboard.the_distribution_tab_of_item", item = item),
+            cancel,
+        )
     }
 }
 
@@ -417,6 +484,7 @@ impl EditorPage for DashboardItemPage<'_> {
         match self.tab {
             Tab::Listing => self.wait_for_editor_ready(cancel),
             Tab::Privacy => self.wait_for_privacy_ready(cancel),
+            Tab::Distribution => self.wait_for_distribution_ready(cancel),
         }
     }
 
@@ -431,6 +499,14 @@ impl EditorPage for DashboardItemPage<'_> {
             (Tab::Privacy, Some(p)) => {
                 Ok(sel::privacy_page_state(t, p, status, &textareas, &buttons))
             }
+            // 「配布」タブに textarea は無いので、公開・限定公開のラジオを主の入力欄として見る
+            (Tab::Distribution, _) => {
+                let d = self.distribution_text()?;
+                let radios = self.collect(kinds::RADIO, cancel)?;
+                Ok(sel::distribution_page_state(
+                    t, d, status, &radios, &buttons,
+                ))
+            }
             _ => Ok(sel::item_page_state(t, status, &textareas, &buttons)),
         }
     }
@@ -438,6 +514,14 @@ impl EditorPage for DashboardItemPage<'_> {
     fn get_locales(&mut self, cancel: &CancelToken) -> Result<Vec<String>> {
         let t = self.t()?;
         self.page.prepare_for_input(cancel)?;
+        // `_locales` の無いアイテムは、指定欄の選択がそのまま唯一の言語（一覧は開かない）。未選択なら 0 件
+        if let Some(field) = self.language_field(cancel)? {
+            return Ok(if field.selected == NO_LANGUAGE {
+                Vec::new()
+            } else {
+                vec![language::locale_code(&field.selected)]
+            });
+        }
         let combos = self.collect(kinds::COMBOBOX, cancel)?;
         let combo = sel::pick_language_combobox(t, &combos)?;
         let current = sel::current_locale_code(t, combo);
@@ -494,6 +578,20 @@ impl EditorPage for DashboardItemPage<'_> {
     fn switch_locale(&mut self, code: &str, cancel: &CancelToken) -> Result<()> {
         let t = self.t()?;
         self.page.prepare_for_input(cancel)?;
+        // 指定欄は掲載文の言語の切替ではないので、一覧を開かない（開いて選ぶと言語の指定が変わる）
+        if let Some(field) = self.language_field(cancel)? {
+            return if field.selected != NO_LANGUAGE
+                && eq_ic(&language::locale_code(&field.selected), code)
+            {
+                Ok(())
+            } else {
+                Err(Error::Dashboard(tr!(
+                    "dashboard.this_item_has_only_the_language_there",
+                    single = language::describe_value(&field.selected),
+                    code = code
+                )))
+            };
+        }
         let combos = self.collect(kinds::COMBOBOX, cancel)?;
         let combo = sel::pick_language_combobox(t, &combos)?;
         if sel::current_locale_code(t, combo).is_some_and(|c| eq_ic(&c, code)) {
@@ -759,6 +857,73 @@ impl ListingPage for DashboardItemPage<'_> {
             || Ok(self.category_settled(c, data_value, cancel)?.then_some(())),
             Duration::from_secs(5),
             &tr!("dashboard.the_category_to_be_selected", value = data_value),
+            cancel,
+        )
+    }
+
+    fn read_language(&mut self, cancel: &CancelToken) -> Result<String> {
+        self.page.prepare_for_input(cancel)?;
+        self.language_field(cancel)?
+            .map(|field| field.selected)
+            .ok_or_else(|| Error::Dashboard(tr!("dashboard.language_field_not_found")))
+    }
+
+    fn write_language(&mut self, value: &str, cancel: &CancelToken) -> Result<()> {
+        let t = self.t()?;
+        if t.lang != DashboardLang::Ja {
+            return Err(Error::Dashboard(tr!(
+                "dashboard.writing_the_language_is_only_supported_on_a_japanese_dashboard"
+            )));
+        }
+        self.page.prepare_for_input(cancel)?;
+        // 指定欄だと見分けられなければ、何も押さない
+        let Some(field) = self.language_field(cancel)? else {
+            return Err(Error::Dashboard(tr!("dashboard.language_field_not_found")));
+        };
+        let combos = self.collect(kinds::COMBOBOX, cancel)?;
+        let combo = sel::pick_language_combobox(t, &combos)?;
+        if combo.disabled {
+            return Err(Error::WriteBlocked(tr!(
+                "dashboard.the_field_cannot_be_edited",
+                name = t.language_label
+            )));
+        }
+        let what = tr!("dashboard.the_language_selector");
+        self.click(kinds::COMBOBOX, combo.index, &what, cancel)?;
+
+        let option_index = poll(
+            || {
+                let options = self.collect(kinds::LISTBOX_OPTION, cancel)?;
+                if !sel::language_list_visible(&options, field.group) {
+                    return Ok(None);
+                }
+                Ok(Some(
+                    sel::pick_language_option(&options, field.group, value)?.index,
+                ))
+            },
+            Duration::from_secs(10),
+            &tr!("dashboard.the_language_options_to_appear"),
+            cancel,
+        )?;
+        self.click(
+            kinds::LISTBOX_OPTION,
+            option_index,
+            &tr!("dashboard.the_language_option_2", code = value),
+            cancel,
+        )?;
+
+        let settled = try_poll(
+            || Ok(self.language_settled(value, cancel)?.then_some(())),
+            Duration::from_secs(5),
+            cancel,
+        )?;
+        if !settled {
+            self.page.press_key("Escape", 27, cancel)?;
+        }
+        poll(
+            || Ok(self.language_settled(value, cancel)?.then_some(())),
+            Duration::from_secs(5),
+            &tr!("dashboard.the_switch_to_language", code = value),
             cancel,
         )
     }
@@ -1493,8 +1658,91 @@ impl ImagePage for DashboardItemPage<'_> {
     }
 }
 
+impl DistributionPage for DashboardItemPage<'_> {
+    fn open_distribution(&mut self, item_id: &str, cancel: &CancelToken) -> Result<()> {
+        self.item_id = Some(item_id.to_string());
+        self.tab = Tab::Distribution;
+        self.page.prepare_for_input(cancel)?;
+        self.page
+            .navigate(
+                &urls::with_authuser(
+                    &urls::distribution_url(&self.publisher_id, item_id),
+                    self.google_account.as_deref(),
+                ),
+                cancel,
+            )
+            .map_err(|e| match e {
+                Error::Cdp(m) => Error::Dashboard(tr!(
+                    "dashboard.could_not_open_the_distribution_tab",
+                    item_id = item_id,
+                    detail = m
+                )),
+                other => other,
+            })?;
+        if urls::is_login_page(self.page.get_url(cancel)?.as_deref()) {
+            return Err(Error::LoginRequired);
+        }
+        self.detect_language(cancel)?;
+        self.wait_for_distribution_ready(cancel)?;
+        // 読み込み後に別画面へ移されていないか確認する
+        self.ensure_still_on_item(cancel)
+    }
+
+    fn read_visibility(&mut self, cancel: &CancelToken) -> Result<Visibility> {
+        let d = self.distribution_text()?;
+        self.page.prepare_for_input(cancel)?;
+        // 読み込み直後は既定の選択が一瞬見える恐れがあるので、2 回続けて同じ値になるまで読む（上限 10 秒）
+        let mut previous = None;
+        poll(
+            || {
+                cancel.sleep(POLL_INTERVAL)?;
+                let radios = self.collect(kinds::RADIO, cancel)?;
+                let current = sel::selected_visibility(d, &radios)?;
+                let stable = previous == Some(current);
+                previous = Some(current);
+                Ok(stable.then_some(current))
+            },
+            Duration::from_secs(10),
+            &tr!("dashboard.the_visibility_to_be_read"),
+            cancel,
+        )
+    }
+
+    fn write_visibility(&mut self, value: Visibility, cancel: &CancelToken) -> Result<()> {
+        let d = self.distribution_text()?;
+        self.page.prepare_for_input(cancel)?;
+        let radios = self.collect(kinds::RADIO, cancel)?;
+        let radio = sel::pick_visibility_radio(d, &radios, value)?;
+        if radio.disabled {
+            return Err(Error::WriteBlocked(tr!(
+                "dashboard.the_visibility_cannot_be_selected",
+                value = value.key()
+            )));
+        }
+        self.ensure_still_on_item(cancel)?;
+        self.click(
+            kinds::RADIO,
+            radio.index,
+            &tr!("dashboard.the_visibility_radio", value = value.key()),
+            cancel,
+        )?;
+        poll(
+            || {
+                let radios = self.collect(kinds::RADIO, cancel)?;
+                Ok((sel::selected_visibility(d, &radios)? == value).then_some(()))
+            },
+            Duration::from_secs(5),
+            &tr!(
+                "dashboard.the_visibility_to_be_selected",
+                value = value.key()
+            ),
+            cancel,
+        )
+    }
+}
+
 /// 条件が満たされる（Some を返す）まで繰り返し確かめる。上限を超えたら `Dashboard` エラー
-fn poll<T>(
+pub(super) fn poll<T>(
     mut probe: impl FnMut() -> Result<Option<T>>,
     timeout: Duration,
     what: &str,
@@ -1519,7 +1767,7 @@ fn poll<T>(
 }
 
 /// 条件が満たされるまで確かめる。上限を超えたら false
-fn try_poll(
+pub(super) fn try_poll(
     mut probe: impl FnMut() -> Result<Option<()>>,
     timeout: Duration,
     cancel: &CancelToken,

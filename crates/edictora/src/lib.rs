@@ -12,7 +12,8 @@
 //! - [`net`] — WinHTTP を FFI で直接使う HTTP クライアント（自動更新と、掲載画像の原本の取得が使う）
 //! - [`update`] — Velopack でインストールされたときの更新の確認・ダウンロード・適用の起動（`edictora update` と `edictora-updater.exe`）
 //! - [`install`] — Velopack のフック（`--veloapp-*`）、ログオン時の自動更新・PATH の登録と、MCP サーバーの Claude Code・Codex への登録・解除（Toolport 経由の提供の判定を含む）
-//! - [`privacy`] — ダッシュボードの「プライバシー」タブ（単一用途・権限の正当性・データ使用）のモデル・正本の組み立て・比較
+//! - [`package`] — 拡張機能のパッケージ（ZIP・XPI）の manifest と名前の読み取り（新規作成の前の検査。CWS と AMO で共有）
+//! - [`privacy`] —ダッシュボードの「プライバシー」タブ（単一用途・権限の正当性・データ使用）のモデル・正本の組み立て・比較
 //! - [`amo_api`] — Firefox アドオン（AMO API v5）の認証（JWT）・接続先・通信（`AmoClient`）。ブラウザは使わない
 //! - [`amo`] — Firefox アドオンの掲載情報の正規化・比較・書き込み本文の組み立て・書き込み可否・スクリーンショットの計画と、pull / diff / push の手順（`edictora amo`）
 //! - [`cws_api`] — Chrome Web Store API（v2。`edictora api`）の認証・要求・結果の判定・伏せ字。ブラウザは使わない
@@ -40,6 +41,7 @@ pub mod listing;
 pub mod logging;
 pub mod mcp;
 pub mod net;
+pub mod package;
 pub mod privacy;
 pub mod redirect;
 pub mod services;

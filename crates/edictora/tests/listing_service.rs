@@ -176,6 +176,14 @@ impl ListingPage for FakeListingPage {
         Ok(())
     }
 
+    fn read_language(&mut self, _: &CancelToken) -> edictora::Result<String> {
+        unreachable!("言語を正本に書いていないので読まない")
+    }
+
+    fn write_language(&mut self, _: &str, _: &CancelToken) -> edictora::Result<()> {
+        unreachable!("言語を正本に書いていないので書かない")
+    }
+
     fn submit_for_review(
         &mut self,
         confirm: &mut SubmitConfirm<'_>,
@@ -210,6 +218,8 @@ fn expected() -> ExpectedItem {
         item_id: ITEM.to_string(),
         display_name: "テスト".to_string(),
         category: None,
+        language: None,
+        visibility: None,
         locales: vec![
             ExpectedLocale::new("en", values(&[(ListingField::Description, "New EN")])),
             ExpectedLocale::new(

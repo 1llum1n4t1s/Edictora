@@ -180,6 +180,8 @@ mod parse {
                         },
                     ],
                     category: None,
+                    language: None,
+                    visibility: None,
                     images: None,
                     privacy: None,
                 }],
@@ -831,6 +833,37 @@ mod parse_locale {
                 ctx.config_path().display()
             )
         );
+    }
+}
+
+// ───────── is_valid_language ─────────
+
+mod is_valid_language {
+    use edictora::listing::language::is_valid_language;
+
+    macro_rules! cases {
+        ($expected:literal; $($name:ident: $value:expr,)*) => {$(
+            #[test]
+            fn $name() {
+                assert_eq!(is_valid_language($value), $expected);
+            }
+        )*};
+    }
+
+    cases! { true;
+        言語だけの2文字: "ja",
+        言語だけの3文字: "fil",
+        地域つき: "en_US",
+        数字の地域: "es_419",
+    }
+
+    cases! { false;
+        空文字: "",
+        ハイフン区切り: "en-US",
+        大文字の言語: "JA",
+        小文字の地域: "en_us",
+        末尾の空白: "ja ",
+        未選択の選択肢: "Select a language",
     }
 }
 

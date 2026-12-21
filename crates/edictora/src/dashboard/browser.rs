@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use crate::cancel::CancelToken;
 use crate::cdp::{CdpClient, CdpPage, DEFAULT_TIMEOUT};
 use crate::chrome::{ChromeInstance, ChromeLaunchOptions, find_chrome, launch_or_attach};
+use crate::dashboard::create_page::DashboardCreatePage;
 use crate::dashboard::item_page::DashboardItemPage;
 use crate::dashboard::page_scripts as scripts;
 use crate::dashboard::selectors as sel;
@@ -275,6 +276,11 @@ impl DashboardBrowser {
                 "dashboard.check_the_sign_in_with_ensure_logged"
             ))),
         }
+    }
+
+    /// アイテムの一覧と新規追加を操作するオブジェクトを作る（先にログイン確認が必要）
+    pub fn create_list_page(&self) -> Result<DashboardCreatePage<'_>> {
+        Ok(DashboardCreatePage::new(self.create_item_page()?))
     }
 
     fn browser_send(

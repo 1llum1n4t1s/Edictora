@@ -1,6 +1,6 @@
 # Edictora 設計
 
-Chrome Web Store と Firefox アドオン（AMO）の掲載情報（説明・URL・掲載画像・Chrome は「プライバシー」タブ）を、各拡張機能リポジトリの正本から一括で読み出し・比較・更新する Windows 向け CLI。詳細は [docs/design/](docs/design/) にトピックごとに置く。使い方は [README.md](README.md)、規約は [AGENTS.md](AGENTS.md)、リリースは [docs/release.md](docs/release.md)。
+Chrome Web Store と Firefox アドオン（AMO）の掲載情報（説明・URL・掲載画像・Chrome は「プライバシー」タブ・言語・公開設定）を、各拡張機能リポジトリの正本から一括で読み出し・比較・更新し、新しいアイテムも作る（`create`・`amo create`）Windows 向け CLI。詳細は [docs/design/](docs/design/) にトピックごとに置く。使い方は [README.md](README.md)、規約は [AGENTS.md](AGENTS.md)、リリースは [docs/release.md](docs/release.md)。
 
 ## 背景と目的
 
@@ -56,6 +56,14 @@ Rust（判断）と Bun + TypeScript（ページ内の情報収集）の 2 本�
 
 設定に書いた欄だけを扱う。→ [「プライバシー」タブ](docs/design/privacy-tab.md)
 
+### 言語欄（`_locales` の無いアイテム）と公開設定
+
+`items[].language` と `items[].visibility` を書いたときだけ扱う。言語欄は言語切替の combobox と画面上で区別できるときだけ操作する。→ [カテゴリ](docs/design/category.md)・[画面構成と欄の探し方](docs/design/dashboard-screens.md)
+
+### 新しいアイテム（`edictora create`）
+
+パッケージのアップロードで下書きを作る。下書きは削除できないので、同名・上限で止め、結果を確定できなければ 6 にする。→ [画面構成と欄の探し方](docs/design/dashboard-screens.md)
+
 ### 区間切り出し
 
 検証スクリプトと同じ結果にする。→ [区間切り出し](docs/design/section-extraction.md)
@@ -78,7 +86,7 @@ Chrome を使わず、CWS API v2 でアップロード・公開・状況・統�
 
 ### Firefox アドオン（`edictora amo`、AMO API v5）
 
-Chrome を使わず、AMO API v5 で Firefox アドオンの掲載情報（名前・概要・説明・URL・カテゴリ・タグ・プライバシーポリシー・スクリーンショット・アイコン）を読み出し・比較・更新する。`push` は `--item` 1 件と `--yes` が必須で、許可リスト以外は終了コード 4、結果不明は 6。→ [Firefox アドオン API](docs/design/amo-api.md)
+Chrome を使わず、AMO API v5 で Firefox アドオンの掲載情報（名前・概要・説明・URL・カテゴリ・タグ・プライバシーポリシー・スクリーンショット・アイコン）を読み出し・比較・更新する。`push` は `--item` 1 件と `--yes` が必須で、許可リスト以外は終了コード 4、結果不明は 6。新しいアドオンは `amo create`（パッケージのアップロード → 作成（最初のバージョンを listed で送る）→ ソース添付 → 掲載情報の書き込み）で作る。→ [Firefox アドオン API](docs/design/amo-api.md)
 
 ## 実画面での確認状況
 

@@ -15,15 +15,17 @@ use crate::{tr, trs};
 /// 対象の種類（`--only`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Only {
-    /// テキスト・画像・「プライバシー」タブのすべて（既定。設定に書いたものだけが対象になる）
+    /// テキスト・画像・「プライバシー」タブ・「配布」タブのすべて（既定。設定に書いたものだけが対象になる）
     #[default]
     All,
-    /// テキスト（説明・URL）だけ
+    /// テキスト（説明・URL・カテゴリ・言語）だけ
     Text,
     /// 掲載画像だけ
     Images,
     /// 「プライバシー」タブ（単一用途・権限の正当性・データ使用）だけ
     Privacy,
+    /// 「配布」タブ（公開設定）だけ
+    Distribution,
 }
 
 impl Only {
@@ -33,6 +35,7 @@ impl Only {
             "text" => Some(Only::Text),
             "images" => Some(Only::Images),
             "privacy" => Some(Only::Privacy),
+            "distribution" => Some(Only::Distribution),
             _ => None,
         }
     }
@@ -50,6 +53,11 @@ impl Only {
     /// 「プライバシー」タブを対象にするか
     pub fn privacy(self) -> bool {
         matches!(self, Only::All | Only::Privacy)
+    }
+
+    /// 「配布」タブを対象にするか
+    pub fn distribution(self) -> bool {
+        matches!(self, Only::All | Only::Distribution)
     }
 }
 
@@ -70,6 +78,8 @@ pub enum CliCommandKind {
     Push,
     /// 審査に送信（--item 1 件と --yes 必須）
     Submit,
+    /// パッケージから新しいアイテム（下書き）を作る（--package と --yes 必須。取り消せない）
+    Create,
     /// 自動更新を手動で行う（Velopack でインストールされたときだけ。Chrome も設定も使わない）
     Update,
     /// Chrome Web Store API（Chrome を開かない。`api <action> --item <id>`）
@@ -89,6 +99,7 @@ impl CliCommandKind {
             CliCommandKind::Diff => "diff",
             CliCommandKind::Push => "push",
             CliCommandKind::Submit => "submit",
+            CliCommandKind::Create => "create",
             CliCommandKind::Update => "update",
             CliCommandKind::Api => "api",
             CliCommandKind::Amo => "amo",
@@ -128,6 +139,14 @@ impl CliCommandKind {
                 "--yes",
                 "--show-browser",
             ],
+            CliCommandKind::Create => &[
+                "--config",
+                "--profile",
+                "--chrome",
+                "--package",
+                "--yes",
+                "--show-browser",
+            ],
             // update はオプションを取らない（配信元の差し替えは検証用の環境変数だけ）
             CliCommandKind::Help
             | CliCommandKind::Version
@@ -139,7 +158,7 @@ impl CliCommandKind {
 }
 
 /// 値を取るオプション
-const VALUE_OPTIONS: [&str; 8] = [
+const VALUE_OPTIONS: [&str; 9] = [
     "--config",
     "--profile",
     "--chrome",
@@ -148,6 +167,7 @@ const VALUE_OPTIONS: [&str; 8] = [
     "--wait",
     "--only",
     "--image-scope",
+    "--package",
 ];
 
 /// 解釈済みのコマンドライン
@@ -168,6 +188,8 @@ pub struct CliCommand {
     pub yes: bool,
     pub login_wait: Option<Duration>,
     pub show_browser: bool,
+    /// `create` のパッケージ（kind が Create のときだけ Some）
+    pub package_path: Option<String>,
     /// `api` の解釈結果（kind が Api のときだけ Some）
     pub api: Option<ApiCommand>,
     /// `amo` の解釈結果（kind が Amo のときだけ Some）
@@ -188,6 +210,7 @@ impl CliCommand {
             yes: false,
             login_wait: None,
             show_browser: false,
+            package_path: None,
             api: None,
             amo: None,
         }
@@ -267,6 +290,7 @@ pub fn parse<S: AsRef<str>>(args: &[S]) -> Result<CliCommand> {
                 })
             })?,
             "--config" => set_once(&mut cmd.config_path, &name, || Ok(v))?,
+            "--package" => set_once(&mut cmd.package_path, &name, || Ok(v))?,
             "--profile" => set_once(&mut cmd.profile_dir, &name, || Ok(v))?,
             "--chrome" => set_once(&mut cmd.chrome_path, &name, || Ok(v))?,
             "--item" => {
@@ -318,8 +342,26 @@ pub fn parse<S: AsRef<str>>(args: &[S]) -> Result<CliCommand> {
     if kind == CliCommandKind::Submit {
         check_submit(&cmd)?;
     }
+    if kind == CliCommandKind::Create {
+        check_create(&cmd)?;
+    }
 
     Ok(cmd)
+}
+
+/// create の組み合わせ検査。下書きは削除できないので、`--yes` の無い実行はさせない
+fn check_create(cmd: &CliCommand) -> Result<()> {
+    if cmd.package_path.is_none() {
+        return Err(Error::Usage(
+            trs!("cli.create_requires_package").to_string(),
+        ));
+    }
+    if !cmd.yes {
+        return Err(Error::Usage(
+            trs!("cli.create_cannot_be_undone_add").to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// 先頭の語からサブコマンドを決める（先頭が `-` で始まらないときだけ呼ぶ）
@@ -330,6 +372,7 @@ fn parse_kind(first: &str) -> Result<CliCommandKind> {
         "diff" => Ok(CliCommandKind::Diff),
         "push" => Ok(CliCommandKind::Push),
         "submit" => Ok(CliCommandKind::Submit),
+        "create" => Ok(CliCommandKind::Create),
         "update" => Ok(CliCommandKind::Update),
         _ => Err(Error::Usage(tr!(
             "cli.unknown_command_run_help_for_usage",
@@ -964,7 +1007,7 @@ mod tests {
         fn onlyに不正値() {
             assert_eq!(
                 message(&["diff", "--only", "image"]),
-                "--only には text・images・privacy のどれかを指定してください: image"
+                "--only には text・images・privacy・distribution のどれかを指定してください: image"
             );
         }
 
@@ -972,7 +1015,7 @@ mod tests {
         fn onlyの不正値は空白を除く前の値のまま報告する() {
             assert_eq!(
                 message(&["diff", "--only", " bogus "]),
-                "--only には text・images・privacy のどれかを指定してください:  bogus "
+                "--only には text・images・privacy・distribution のどれかを指定してください:  bogus "
             );
         }
 
@@ -980,7 +1023,7 @@ mod tests {
         fn onlyにallは指定できない() {
             assert_eq!(
                 message(&["diff", "--only", "all"]),
-                "--only には text・images・privacy のどれかを指定してください: all"
+                "--only には text・images・privacy・distribution のどれかを指定してください: all"
             );
         }
 
@@ -1122,6 +1165,7 @@ mod tests {
                 locales: vec!["ja".to_string()],
                 config_path: Some("c.json".to_string()),
                 yes: false,
+                create: None,
             });
 
             assert_eq!(

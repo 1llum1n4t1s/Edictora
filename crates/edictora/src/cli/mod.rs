@@ -9,6 +9,7 @@ pub mod amo_args;
 pub mod api;
 pub mod api_args;
 pub mod args;
+mod create;
 pub mod diff_formatter;
 pub mod relogin;
 
@@ -26,11 +27,11 @@ use crate::dashboard::browser::{DashboardBrowser, DashboardBrowserOptions};
 use crate::error::{Error, Result};
 use crate::images::fetch::WinHttpImageFetcher;
 use crate::images::{self, ImageSlot, slot_label};
-use crate::listing::category;
 use crate::listing::{
     ComparisonStatus, ExpectedItem, ItemSnapshot, ListingField, build_expected,
     build_expected_images,
 };
+use crate::listing::{category, language, visibility};
 use crate::logging::{LogLevel, log, log_error_detail, redact};
 use crate::privacy::{self, PrivacySnapshot};
 use crate::redirect;
@@ -238,22 +239,29 @@ impl<'a> CliApp<'a> {
         }
 
         // ── ここから先は設定の検証（まだ Chrome は開かない）──
+        // login と create は items[] を使わないので、設定ファイルは無くてもよい
+        let uses_items = !matches!(command.kind, CliCommandKind::Login | CliCommandKind::Create);
         let prepared = config::load(
             command.config_path.as_deref(),
             command.profile_dir.as_deref(),
             command.chrome_path.as_deref(),
-            command.kind != CliCommandKind::Login,
+            uses_items,
             &self.paths,
         )
         .and_then(|config| {
-            let targets = if command.kind != CliCommandKind::Login {
+            let targets = if uses_items {
                 select_targets(&config, &command)?
             } else {
                 Vec::new()
             };
-            Ok((config, targets))
+            // create のパッケージも Chrome を開く前に検査する
+            let package = match command.kind {
+                CliCommandKind::Create => Some(create::prepare_package(&command)?),
+                _ => None,
+            };
+            Ok((config, targets, package))
         });
-        let (config, targets) = match prepared {
+        let (config, targets, package) = match prepared {
             Ok(v) => v,
             Err(e @ (Error::Config(_) | Error::Usage(_))) => {
                 self.errln(&error_line(&e.message()));
@@ -316,6 +324,10 @@ impl<'a> CliApp<'a> {
             CliCommandKind::Push if command.yes => self.push(&config, &targets, cancel),
             CliCommandKind::Push => self.diff(&config, &targets, cancel, true),
             CliCommandKind::Submit => self.submit(&config, &targets[0], cancel),
+            CliCommandKind::Create => match &package {
+                Some(package) => self.create(&config, package, cancel),
+                None => Ok(exit_codes::USAGE),
+            },
             CliCommandKind::Help
             | CliCommandKind::Version
             | CliCommandKind::Update
@@ -335,6 +347,11 @@ impl<'a> CliApp<'a> {
             Err(Error::WriteBlocked(m)) => {
                 self.errln(&tr!("cli.aborted", detail = redact(&m)));
                 exit_codes::BLOCKED
+            }
+            Err(Error::OutcomeUnknown(m)) => {
+                log_error_detail(&format!("{} の結果が不明", command.kind.name()), &m);
+                self.errln(&error_line(&redact(&m)));
+                exit_codes::OUTCOME_UNKNOWN
             }
             Err(e) => {
                 log_error_detail(
@@ -519,7 +536,24 @@ impl<'a> CliApp<'a> {
                 if !header_done {
                     self.outln(&item_header(expected, snapshot.status_text.as_deref(), &[]));
                 }
+                header_done = true;
                 failed |= self.print_pulled_privacy(expected, &snapshot);
+            }
+            if expected.has_distribution() {
+                let snapshot = services::pull_distribution(&mut page, expected, &progress, cancel)?;
+                if !header_done {
+                    self.outln(&item_header(expected, snapshot.status_text.as_deref(), &[]));
+                }
+                match (&snapshot.error, snapshot.visibility) {
+                    (None, Some(value)) => {
+                        self.outln(&format!("-- {}", trs!("distribution.visibility")));
+                        self.outln(value.key());
+                    }
+                    (error, _) => {
+                        failed = true;
+                        self.outln(&format!("  {}", error_line(error.as_deref().unwrap_or(""))));
+                    }
+                }
             }
             self.outln("");
         }
@@ -572,6 +606,19 @@ impl<'a> CliApp<'a> {
                 Ok(value) => {
                     self.outln(&format!("-- {name}"));
                     self.outln(&category::describe_value(value));
+                }
+                Err(message) => {
+                    failed = true;
+                    self.outln(&format!("-- {name} {}", error_line(message)));
+                }
+            }
+        }
+        if let Some(read) = &snapshot.language {
+            let name = trs!("listing.language");
+            match read {
+                Ok(value) => {
+                    self.outln(&format!("-- {name}"));
+                    self.outln(&language::describe_value(value));
                 }
                 Err(message) => {
                     failed = true;
@@ -691,6 +738,11 @@ impl<'a> CliApp<'a> {
                     self.out_raw(&diff_formatter::format(row));
                     tally.record(row.status());
                 }
+                // 「言語」欄（全言語共通）の行
+                if let Some(row) = language::compare(expected, Some(&snapshot)) {
+                    self.out_raw(&language::describe(&row));
+                    tally.record(row.status);
+                }
                 // カテゴリ（全言語共通）の行
                 if let Some(row) = category::compare(expected, Some(&snapshot)) {
                     self.out_raw(&category::describe(&row));
@@ -729,11 +781,26 @@ impl<'a> CliApp<'a> {
                     self.outln(&format!("  {}", error_line(err)));
                     tally.mark_error();
                 }
+                header_done = true;
                 if snapshot.error.is_none() {
                     for row in &comparison.rows {
                         self.out_raw(&privacy::describe(row));
                         tally.record(row.status);
                     }
+                }
+            }
+            if expected.has_distribution() {
+                let (snapshot, row) =
+                    services::diff_distribution(&mut page, expected, &progress, cancel)?;
+                if !header_done {
+                    self.outln(&item_header(expected, snapshot.status_text.as_deref(), &[]));
+                }
+                if let Some(err) = &snapshot.error {
+                    self.outln(&format!("  {}", error_line(err)));
+                    tally.mark_error();
+                } else if let Some(row) = row {
+                    self.out_raw(&visibility::describe(&row));
+                    tally.record(row.status);
                 }
             }
             self.outln("");
@@ -780,6 +847,20 @@ impl<'a> CliApp<'a> {
                 for line in push_privacy_lines(&result, with_title) {
                     self.outln(&line);
                 }
+            }
+            // 「配布」タブは最後（公開設定は、掲載情報がそろってから変える）
+            if expected.has_distribution() {
+                let result = services::push_distribution(&mut page, expected, &progress, cancel)?;
+                if !expected.has_text() && !expected.has_images() && !expected.has_privacy() {
+                    self.outln(&item_title(&result.item_name, &result.item_id));
+                }
+                self.outln(&match (result.updated, expected.visibility) {
+                    (true, Some(value)) => tr!(
+                        "cli.visibility_saved_as_draft_and_verified",
+                        value = value.key()
+                    ),
+                    _ => trs!("cli.visibility_no_changes").to_string(),
+                });
             }
         }
         self.outln(trs!("cli.done_nothing_was_submitted_for_review_run"));
@@ -864,12 +945,13 @@ pub fn select_targets(config: &EdictoraConfig, command: &CliCommand) -> Result<V
     let codes = &command.locale_codes;
     let mut result = Vec::new();
     for item in items {
-        // カテゴリだけを書いたアイテムも、テキスト（--only text）の対象にする
-        let want_text =
-            command.only.text() && (!item.locales.is_empty() || item.category.is_some());
+        // カテゴリ・言語だけを書いたアイテムも、テキスト（--only text）の対象にする
+        let want_text = command.only.text()
+            && (!item.locales.is_empty() || item.category.is_some() || item.language.is_some());
         let want_images = command.only.images() && item.images.is_some();
-        // 「プライバシー」タブは全言語共通なので、--locale では絞らない（全言語向けの画像と同じ）
+        // 「プライバシー」タブ・「配布」タブは全言語共通なので、--locale では絞らない（全言語向けの画像と同じ）
         let want_privacy = command.only.privacy() && item.privacy.is_some();
+        let visibility = item.visibility.filter(|_| command.only.distribution());
 
         // ロケールの指定が、このアイテムのどこに当たるか（テキストの言語・ローカライズ版スクリーンショットの言語）
         let in_text = |c: &str| want_text && item.locales.iter().any(|l| eq_ic(&l.code, c));
@@ -924,6 +1006,8 @@ pub fn select_targets(config: &EdictoraConfig, command: &CliCommand) -> Result<V
                 display_name: item.display_name.clone(),
                 locales: Vec::new(),
                 category: None,
+                language: None,
+                visibility: None,
                 images: None,
                 privacy: None,
             }
@@ -935,8 +1019,12 @@ pub fn select_targets(config: &EdictoraConfig, command: &CliCommand) -> Result<V
         if want_privacy {
             expected.privacy = privacy::build_expected(item)?;
         }
+        expected.visibility = visibility;
 
-        let has_work = expected.has_text() || expected.has_images() || expected.has_privacy();
+        let has_work = expected.has_text()
+            || expected.has_images()
+            || expected.has_privacy()
+            || expected.has_distribution();
         if !has_work {
             if explicit {
                 return Err(Error::Config(tr!(
@@ -971,6 +1059,9 @@ fn push_text_lines(result: &services::PushResult, category: Option<&str>) -> Vec
         } else {
             trs!("cli.category_no_changes").to_string()
         });
+    }
+    if result.language_updated {
+        lines.push(trs!("cli.language_saved_as_draft_and_verified").to_string());
     }
     for locale in &result.locales {
         lines.push(if locale.outcome == LocalePushOutcome::Saved {
@@ -1153,6 +1244,8 @@ mod tests {
             display_name: "テスト".to_string(),
             locales,
             category: None,
+            language: None,
+            visibility: None,
             images: None,
             privacy: None,
         }
@@ -1165,6 +1258,7 @@ mod tests {
             available_locales: Vec::new(),
             locales,
             category: None,
+            language: None,
             error: None,
         }
     }
@@ -1198,6 +1292,8 @@ mod tests {
                 base_directory: PathBuf::from("C:/repo"),
                 locales: locales.iter().map(|c| locale_config(c)).collect(),
                 category: None,
+                language: None,
+                visibility: None,
                 images: None,
                 privacy: None,
             }
@@ -1376,6 +1472,8 @@ mod tests {
                     display_name: "B".to_string(),
                     locales: Vec::new(),
                     category: Some("tools".to_string()),
+                    language: None,
+                    visibility: None,
                     images: None,
                     privacy: None,
                 }]
@@ -1435,6 +1533,7 @@ mod tests {
                 item_id: "abcdefghijklmnopabcdefghijklmnop".to_string(),
                 item_name: "テスト".to_string(),
                 category_updated,
+                language_updated: false,
                 locales,
                 final_comparison: Vec::new(),
             }

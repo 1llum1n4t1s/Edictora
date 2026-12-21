@@ -125,6 +125,36 @@ pub struct DashboardText {
 
     /// 「プライバシー」タブの文言。None の言語では、このタブの読み書きを許さない（文言を推測で足さない）
     pub privacy: Option<PrivacyText>,
+
+    /// 一覧から新しいアイテムを追加する操作の文言。None の言語では新規作成を許さない
+    pub create: Option<CreateText>,
+
+    /// 「配布」タブの文言。None の言語では、公開設定の読み書きを許さない
+    pub distribution: Option<DistributionText>,
+}
+
+/// アイテムの一覧と「新しいアイテムを追加」のダイアログの文言（日本語は 2026-12-21 に実画面で確認）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CreateText {
+    /// 一覧の追加ボタン
+    pub add_button: &'static str,
+    /// 追加ダイアログの名前（開いたダイアログがこれを含むことを確かめる）
+    pub dialog_title: &'static str,
+    /// 一覧の次のページのボタン（aria-label）
+    pub next_page_button: &'static str,
+    /// 上限表示「17/20 個の拡張機能の上限」の、数の後ろの部分
+    pub item_limit_suffix: &'static str,
+    /// アップロードが拒否されたときに追加ダイアログに出る文（後ろに理由が続く）
+    pub upload_error: &'static str,
+}
+
+/// 「配布」タブの公開設定のラジオの名前（aria-labelledby の参照先の 1 行目の完全一致。
+/// 日本語は 2026-12-21 に実画面で確認）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DistributionText {
+    pub public_name: &'static str,
+    pub unlisted_name: &'static str,
+    pub private_name: &'static str,
 }
 
 /// 「ストアの掲載情報」タブのカテゴリ欄の文言。
@@ -225,6 +255,18 @@ pub const JA: DashboardText = DashboardText {
         ],
         policy_url_label: "プライバシー ポリシーの URL",
     }),
+    create: Some(CreateText {
+        add_button: "新しいアイテムを追加",
+        dialog_title: "新しいアイテムを追加する",
+        next_page_button: "次のページ",
+        item_limit_suffix: "個の拡張機能の上限",
+        upload_error: "ファイルのアップロード中に問題が発生しました",
+    }),
+    distribution: Some(DistributionText {
+        public_name: "公開",
+        unlisted_name: "限定公開",
+        private_name: "非公開",
+    }),
 };
 
 /// 英語表示のダッシュボードの文言。
@@ -265,9 +307,12 @@ pub const EN: DashboardText = DashboardText {
     delete_image_prefix: "Delete image ",
     delete_image_confirm_marker: "delete this image",
     delete_image_confirm_button: "Delete",
-    // 英語の画面のカテゴリ欄・「プライバシー」タブの文言は実画面で未確認なので、日本語の画面だけで扱う
+    // 英語の画面のカテゴリ欄・「プライバシー」タブ・新規追加・「配布」タブの文言は実画面で未確認なので、
+    // 日本語の画面だけで扱う
     category: None,
     privacy: None,
+    create: None,
+    distribution: None,
 };
 
 impl DashboardLang {

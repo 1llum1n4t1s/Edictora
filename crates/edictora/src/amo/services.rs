@@ -38,7 +38,6 @@ use super::snapshot::{AddonSnapshot, PolicySnapshot, normalize_addon, normalize_
 
 /// 進捗の出力先
 pub type Progress<'a> = dyn Fn(&str) + 'a;
-
 /// 1 分あたりの書き込みの上限（AMO の実装上の値。公開文書には無い）。超える計画は標準エラーに注意を出す
 const WRITES_PER_MINUTE: usize = 20;
 /// 応答の本文をエラー文に添える上限（文字）
@@ -140,7 +139,7 @@ fn get_json(client: &AmoClient<'_>, addon: &str, tail: &str) -> Result<Value> {
     serde_json::from_str(&response.body).map_err(|e| not_comparable(addon, &e))
 }
 
-fn http_failure(what: &str, response: &ApiResponse) -> String {
+pub(super) fn http_failure(what: &str, response: &ApiResponse) -> String {
     let detail: String = response
         .body
         .split_whitespace()
@@ -255,16 +254,25 @@ pub fn pull(
 
 // ───────── 書き込み ─────────
 
-/// 書き込みの失敗の分類を 1 か所にする。`sent` は「反映されたかもしれない」書き込みの数
-struct Writer<'a, 'c> {
+/// 書き込みの失敗の分類を 1 か所にする（新規作成の `super::create` と共有）。
+/// `sent` は「反映されたかもしれない」書き込みの数
+pub(super) struct Writer<'a, 'c> {
     client: &'a AmoClient<'c>,
     sent: Cell<usize>,
 }
 
-impl Writer<'_, '_> {
+impl<'a, 'c> Writer<'a, 'c> {
+    /// `sent` は、この書き込みより前に反映されたかもしれない書き込みの数（新規作成の後なら 1）
+    pub(super) fn new(client: &'a AmoClient<'c>, sent: usize) -> Writer<'a, 'c> {
+        Writer {
+            client,
+            sent: Cell::new(sent),
+        }
+    }
+
     /// 2xx の応答だけを返す。失敗は、最初の書き込みの確定した失敗（4xx など）なら 1、
     /// 5xx・通信の失敗・2 回目以降の失敗は結果不明（6）
-    fn call(
+    pub(super) fn call(
         &self,
         what: &str,
         method: HttpMethod,
@@ -272,8 +280,26 @@ impl Writer<'_, '_> {
         body: Vec<u8>,
         content_type: Option<&str>,
     ) -> Result<ApiResponse> {
+        let result = self.client.send_write(method, target, body, content_type);
+        self.classify(what, result)
+    }
+
+    /// 大きいファイルを送る [`Writer::call`]
+    pub(super) fn upload(
+        &self,
+        what: &str,
+        method: HttpMethod,
+        target: HttpTarget,
+        body: Vec<u8>,
+        content_type: &str,
+    ) -> Result<ApiResponse> {
+        let result = self.client.send_upload(method, target, body, content_type);
+        self.classify(what, result)
+    }
+
+    fn classify(&self, what: &str, result: Result<ApiResponse>) -> Result<ApiResponse> {
         let partial = self.sent.get() > 0;
-        match self.client.send_write(method, target, body, content_type) {
+        match result {
             Ok(response) if response.is_success() => {
                 self.sent.set(self.sent.get() + 1);
                 Ok(response)
@@ -296,7 +322,7 @@ impl Writer<'_, '_> {
         }
     }
 
-    fn json(
+    pub(super) fn json(
         &self,
         what: &str,
         method: HttpMethod,
@@ -313,10 +339,10 @@ impl Writer<'_, '_> {
     }
 }
 
-/// 送る画像ファイル（最初の書き込みの前に読む）
-struct Upload {
-    content_type: String,
-    body: Vec<u8>,
+/// 組み立て済みの multipart の本文（送るファイルは最初の書き込みの前に読む）
+pub struct Upload {
+    pub(super) content_type: String,
+    pub(super) body: Vec<u8>,
 }
 
 /// `field` の部品 1 つの multipart を作る（境界は乱数。中身に現れたら作り直す）
@@ -329,18 +355,22 @@ fn multipart_of(field: &str, path: &Path) -> Result<Upload> {
             error = e
         ))
     })?;
-    let parts = [MultipartPart {
+    build_upload(&[MultipartPart {
         name: field.to_string(),
         // ファイル名は固定にする（ローカルのファイル名を送らない）
         filename: Some(format!("{field}.png")),
         content_type: Some("image/png".to_string()),
         data,
-    }];
+    }])
+}
+
+/// 部品の並びから multipart を作る（境界は乱数。中身に現れたら作り直す）
+pub(super) fn build_upload(parts: &[MultipartPart]) -> Result<Upload> {
     let mut last = String::new();
     for _ in 0..3 {
         let mut random = [0u8; 16];
         jwt::system_random(&mut random).map_err(|e| Error::Io(e.to_string()))?;
-        match build_multipart(&format!("edictora-{}", jwt::to_hex(&random)), &parts) {
+        match build_multipart(&format!("edictora-{}", jwt::to_hex(&random)), parts) {
             Ok(m) => {
                 return Ok(Upload {
                     content_type: m.content_type,
@@ -586,10 +616,7 @@ fn write(
     progress: &Progress<'_>,
     report: &mut PushReport,
 ) -> Result<()> {
-    let writer = Writer {
-        client,
-        sent: Cell::new(0),
-    };
+    let writer = Writer::new(client, 0);
     let endpoints = client.endpoints();
     let addon = expected.addon.as_str();
     let target = |tail: &str| endpoints.addon_target(addon, tail, "");

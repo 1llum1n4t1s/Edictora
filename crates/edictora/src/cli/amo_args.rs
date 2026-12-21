@@ -1,4 +1,4 @@
-//! `edictora amo <pull|diff|push> [オプション]` の引数の解釈。
+//! `edictora amo <pull|diff|push|create> [オプション]` の引数の解釈。
 //!
 //! Chrome を開かない AMO（Firefox アドオン）の API 用のコマンド。形式の誤りは**すべて通信の前に** `Usage`（終了コード 2）で
 //! 止める。`args.rs` の `parse` は、先頭が `amo` ならここへ委譲する。
@@ -7,10 +7,13 @@
 //! - `--item` は slug・GUID・数値 id（設定の `amoAddons[].addon` と大文字小文字を無視して照合する。CWS の ID の形式は
 //!   使わない）。pull・diff は繰り返し指定でき、省略すると全件。**push はちょうど 1 件と `--yes` が必須**
 //!   （一括の書き込みはさせない）。
-//! - `--yes` は push だけ。`--profile` / `--chrome` / `--show-browser` / `--only` は使えない（Chrome を使わない）。
+//! - create（新規作成）は `--item`（manifest の gecko id と同じ GUID）1 件・`--package`・`--license`・`--yes` が必須で、
+//!   `--source` は任意。`--locale` は使えない（設定の全ロケールを使う）。
+//! - `--yes` は push と create だけ。`--profile` / `--chrome` / `--show-browser` / `--only` は使えない（Chrome を使わない）。
 //! - `help` / `--help` / `-h` / `/?` と `version` / `--version` / `-v` は、ほかの誤りより先に処理する。
 //!   ただしオプションの値は対象にしない。`--name=value` 形式も受ける。
 
+use crate::amo::create::{is_addon_guid, source_kind};
 use crate::config::amo::is_valid_addon_ref;
 use crate::config::{is_valid_locale_code, normalize_locale_code};
 use crate::error::{Error, Result};
@@ -23,6 +26,7 @@ pub enum AmoAction {
     Pull,
     Diff,
     Push,
+    Create,
 }
 
 impl AmoAction {
@@ -32,8 +36,20 @@ impl AmoAction {
             AmoAction::Pull => "pull",
             AmoAction::Diff => "diff",
             AmoAction::Push => "push",
+            AmoAction::Create => "create",
         }
     }
+}
+
+/// `create` だけのオプション
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AmoCreateOptions {
+    /// `--package`（拡張機能の ZIP・XPI）
+    pub package: String,
+    /// `--license`（AMO のライセンスの slug）
+    pub license: String,
+    /// `--source`（ソースのアーカイブ）
+    pub source: Option<String>,
 }
 
 /// 解釈済みの `amo` コマンド
@@ -47,6 +63,8 @@ pub struct AmoCommand {
     pub config_path: Option<String>,
     /// `--yes` が付いていたか
     pub yes: bool,
+    /// `create` のときだけ Some
+    pub create: Option<AmoCreateOptions>,
 }
 
 /// `amo` の後ろの解釈結果
@@ -58,7 +76,24 @@ pub enum AmoParse {
 }
 
 /// 値を取るオプション
-const VALUE_OPTIONS: [&str; 3] = ["--item", "--locale", "--config"];
+const VALUE_OPTIONS: [&str; 6] = [
+    "--item",
+    "--locale",
+    "--config",
+    "--package",
+    "--license",
+    "--source",
+];
+
+/// `--license` の slug の最大の長さ
+const MAX_LICENSE_CHARS: usize = 64;
+
+fn is_license_slug(value: &str) -> bool {
+    (1..=MAX_LICENSE_CHARS).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-'))
+}
 
 /// `amo` の後ろの引数を解釈する
 pub fn parse(args: &[&str]) -> Result<AmoParse> {
@@ -86,8 +121,10 @@ pub fn parse(args: &[&str]) -> Result<AmoParse> {
         Some("pull") => AmoAction::Pull,
         Some("diff") => AmoAction::Diff,
         Some("push") => AmoAction::Push,
+        Some("create") => AmoAction::Create,
         _ => return Err(Error::Usage(trs!("amo.specify_an_action").to_string())),
     };
+    let (mut package, mut license, mut source) = (None, None, None);
 
     let mut command = AmoCommand {
         action,
@@ -95,6 +132,7 @@ pub fn parse(args: &[&str]) -> Result<AmoParse> {
         locales: Vec::new(),
         config_path: None,
         yes: false,
+        create: None,
     };
     let mut index = 1;
     while index < args.len() {
@@ -106,8 +144,13 @@ pub fn parse(args: &[&str]) -> Result<AmoParse> {
             Some(eq) if eq > 0 => (arg[..eq].to_lowercase(), Some(arg[eq + 1..].to_string())),
             _ => (arg.to_lowercase(), None),
         };
-        let allowed = VALUE_OPTIONS.contains(&name.as_str())
-            || (name == "--yes" && action == AmoAction::Push);
+        let allowed = match name.as_str() {
+            "--item" | "--config" => true,
+            "--locale" => action != AmoAction::Create,
+            "--package" | "--license" | "--source" => action == AmoAction::Create,
+            "--yes" => matches!(action, AmoAction::Push | AmoAction::Create),
+            _ => false,
+        };
         if !allowed {
             return Err(Error::Usage(tr!(
                 "cli.cannot_be_used_with_run_help_for",
@@ -159,16 +202,27 @@ pub fn parse(args: &[&str]) -> Result<AmoParse> {
                 }
             }
             _ => {
-                if command.config_path.is_some() {
+                let slot = match name.as_str() {
+                    "--package" => &mut package,
+                    "--license" => &mut license,
+                    "--source" => &mut source,
+                    _ => &mut command.config_path,
+                };
+                if slot.is_some() {
                     return Err(Error::Usage(tr!(
                         "cli.is_specified_more_than_once",
                         name = name
                     )));
                 }
-                command.config_path = Some(value);
+                *slot = Some(value);
             }
         }
         index += 1;
+    }
+
+    if action == AmoAction::Create {
+        command.create = Some(create_options(&command, package, license, source)?);
+        return Ok(AmoParse::Command(command));
     }
 
     // 書き込みは 1 件ずつ明示する（一括の書き込みはさせない）
@@ -183,6 +237,48 @@ pub fn parse(args: &[&str]) -> Result<AmoParse> {
         }
     }
     Ok(AmoParse::Command(command))
+}
+
+/// `create` の必須の指定と形式の検査
+fn create_options(
+    command: &AmoCommand,
+    package: Option<String>,
+    license: Option<String>,
+    source: Option<String>,
+) -> Result<AmoCreateOptions> {
+    let usage = |message: String| Error::Usage(message);
+    let [guid] = command.addons.as_slice() else {
+        return Err(usage(
+            trs!("amo.create_requires_exactly_one_item").to_string(),
+        ));
+    };
+    if !command.yes {
+        return Err(usage(trs!("amo.create_requires_yes").to_string()));
+    }
+    if !is_addon_guid(guid) {
+        return Err(usage(tr!("amo.create_item_is_not_a_guid", value = guid)));
+    }
+    let required = |value: Option<String>, name: &str| {
+        value.ok_or_else(|| usage(tr!("amo.create_requires_option", name = name)))
+    };
+    let package = required(package, "--package")?;
+    let license = required(license, "--license")?;
+    if !is_license_slug(&license) {
+        return Err(usage(tr!("amo.create_license_is_invalid", value = license)));
+    }
+    if let Some(source) = &source
+        && source_kind(source.trim()).is_none()
+    {
+        return Err(usage(tr!(
+            "amo.create_source_extension_is_not_supported",
+            value = source
+        )));
+    }
+    Ok(AmoCreateOptions {
+        package,
+        license,
+        source,
+    })
 }
 
 #[cfg(test)]
@@ -255,6 +351,7 @@ mod tests {
                     locales: Vec::new(),
                     config_path: None,
                     yes: false,
+                    create: None,
                 })
             );
         }
@@ -280,6 +377,7 @@ mod tests {
                     locales: vec!["ja".to_string()],
                     config_path: Some("C:/repo/config.json".to_string()),
                     yes: true,
+                    create: None,
                 })
             );
         }
@@ -302,6 +400,7 @@ mod tests {
                     locales: vec!["JA".to_string()],
                     config_path: Some("c.json".to_string()),
                     yes: false,
+                    create: None,
                 })
             );
         }
@@ -387,7 +486,7 @@ mod tests {
         fn no_action() {
             assert_eq!(
                 message(&[]),
-                "操作を指定してください: pull・diff・push（使い方は --help）"
+                "操作を指定してください: pull・diff・push・create（使い方は --help）"
             );
         }
 
@@ -395,7 +494,7 @@ mod tests {
         fn an_unknown_action() {
             assert_eq!(
                 message(&["upload"]),
-                "操作を指定してください: pull・diff・push（使い方は --help）"
+                "操作を指定してください: pull・diff・push・create（使い方は --help）"
             );
         }
 

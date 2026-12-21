@@ -385,7 +385,7 @@ mod tools_list {
     }
 
     #[test]
-    fn onlyの列挙はテキストと画像とプライバシー() {
+    fn onlyの列挙はテキストと画像とプライバシーと配布() {
         let diff = tool("edictora_diff");
         let values: Vec<&str> = diff["inputSchema"]["properties"]["only"]["enum"]
             .as_array()
@@ -394,7 +394,7 @@ mod tools_list {
             .map(|v| v.as_str().unwrap())
             .collect();
 
-        assert_eq!(values, ["text", "images", "privacy"]);
+        assert_eq!(values, ["text", "images", "privacy", "distribution"]);
     }
 }
 
@@ -1078,7 +1078,7 @@ mod build_cli_args {
     fn onlyにオプションを紛れ込ませられない() {
         assert_eq!(
             error("edictora_diff", json!({ "only": "--yes" })),
-            "only must be one of: text, images, privacy"
+            "only must be one of: text, images, privacy, distribution"
         );
     }
 
@@ -1086,7 +1086,7 @@ mod build_cli_args {
     fn onlyに列挙の外の値() {
         assert_eq!(
             error("edictora_diff", json!({ "only": "permissions" })),
-            "only must be one of: text, images, privacy"
+            "only must be one of: text, images, privacy, distribution"
         );
     }
 
@@ -1094,7 +1094,7 @@ mod build_cli_args {
     fn onlyが文字列でない() {
         assert_eq!(
             error("edictora_push", json!({ "only": 1 })),
-            "only must be one of: text, images, privacy"
+            "only must be one of: text, images, privacy, distribution"
         );
     }
 

@@ -18,6 +18,14 @@ const IMAGE_CDN_SUFFIX: &str = ".cdn.mozilla.net";
 const API_BASE_PATH: &str = "/api/v5";
 /// 本番の API 呼び出しの操作ごとのタイムアウトと全体の期限
 const PRODUCTION_TIMEOUT: Duration = Duration::from_secs(60);
+/// パッケージ・ソースのアップロードは大きいので、全体の期限だけを長くする
+const PRODUCTION_UPLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+/// アップロードの検証が終わったかを確かめる間隔と、待つ上限
+const PRODUCTION_POLL_INTERVAL: Duration = Duration::from_secs(3);
+const PRODUCTION_POLL_LIMIT: Duration = Duration::from_secs(300);
+/// loopback（テスト）の間隔と上限
+const LOOPBACK_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const LOOPBACK_POLL_LIMIT: Duration = Duration::from_secs(2);
 
 /// API の接続先（ホストとポートと、ベースのパス）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +35,11 @@ pub struct AmoEndpoints {
     port: u16,
     /// 1 回の通信の期限（本番は固定。loopback のテストだけ短くできる）
     timeout: Duration,
+    /// アップロード（パッケージ・ソース）の全体の期限
+    upload_timeout: Duration,
+    /// アップロードの検証待ちの間隔と上限
+    poll_interval: Duration,
+    poll_limit: Duration,
 }
 
 impl AmoEndpoints {
@@ -37,6 +50,9 @@ impl AmoEndpoints {
             host: PRODUCTION_HOST.to_string(),
             port: 443,
             timeout: PRODUCTION_TIMEOUT,
+            upload_timeout: PRODUCTION_UPLOAD_TIMEOUT,
+            poll_interval: PRODUCTION_POLL_INTERVAL,
+            poll_limit: PRODUCTION_POLL_LIMIT,
         }
     }
 
@@ -52,12 +68,25 @@ impl AmoEndpoints {
             host: "127.0.0.1".to_string(),
             port,
             timeout,
+            upload_timeout: timeout,
+            poll_interval: LOOPBACK_POLL_INTERVAL,
+            poll_limit: LOOPBACK_POLL_LIMIT,
         }
     }
 
     /// 1 回の通信の期限（操作ごとのタイムアウトと全体の期限に同じ値を使う）
     pub fn timeout(&self) -> Duration {
         self.timeout
+    }
+
+    /// アップロードの全体の期限（操作ごとのタイムアウトは [`AmoEndpoints::timeout`]）
+    pub fn upload_timeout(&self) -> Duration {
+        self.upload_timeout
+    }
+
+    /// アップロードの検証待ちの（間隔, 上限）
+    pub fn poll(&self) -> (Duration, Duration) {
+        (self.poll_interval, self.poll_limit)
     }
 
     /// API の応答にある画像の URL（`image_url`・`icons`）から、原本を取りに行く接続先を作る。

@@ -1,5 +1,5 @@
-//! `edictora amo <pull|diff|push>`（Firefox アドオン、AMO の API v5）の実行。対象の選択・入出力の整形と終了コードへの
-//! 対応づけだけを受け持つ（手順は [`crate::amo::services`]、認証・通信は [`crate::amo_api`]）。
+//! `edictora amo <pull|diff|push|create>`（Firefox アドオン、AMO の API v5）の実行。対象の選択・入出力の整形と終了コードへの
+//! 対応づけだけを受け持つ（手順は [`crate::amo::services`]・[`crate::amo::create`]、認証・通信は [`crate::amo_api`]）。
 //!
 //! 守ること:
 //! - 設定（config.json の `amoAddons`）は読むが、Chrome・プロファイル・ログインは使わない。実行中ロックは
@@ -7,13 +7,16 @@
 //! - 引数・設定・正本ファイル・環境変数の誤りは、通信の前に終了コード 2（不足した変数は名前だけを出す）。
 //! - **標準出力・標準エラー・ログへ書く文字列は、例外なく [`Redactor`] を通す**（issuer・secret・JWT を伏せる）。
 //!   ログに書くのは操作名・アドオン・段階だけで、URL・ヘッダーは書かない。失敗の文は伏せ字を通し、応答本文の抜粋を含みうる。
-//! - 書き込みで結果不明（6）になったら、`amo diff` で現状を確かめるまで書き直さないよう案内する。
+//! - 書き込みで結果不明（6）になったら、`amo diff` で現状を確かめるまで書き直さないよう案内する
+//!   （create は `amo pull` でアドオンの有無を確かめる案内）。作成できた後の失敗は、すべて 6（一部だけ反映）にする。
 
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use regex::Regex;
 
 use crate::amo::compare::{AmoField, expected_field, lookup, snapshot_field};
+use crate::amo::create::{self, CreatePlan};
 use crate::amo::expected::{ExpectedAddon, build_expected};
 use crate::amo::services::{self, DiffResult, PullResult, PushReport, PushStep};
 use crate::amo::snapshot::LocalizedText;
@@ -27,7 +30,8 @@ use crate::redirect;
 use crate::util::{eq_ic, format_n0, utf16_len};
 use crate::{tr, trs};
 
-use super::amo_args::{AmoAction, AmoCommand};
+use super::amo_args::{AmoAction, AmoCommand, AmoCreateOptions};
+use super::api_args::check_zip;
 use super::args::CliCommand;
 use super::{CliApp, error_line, exit_codes};
 
@@ -72,10 +76,18 @@ impl CliApp<'_> {
             return exit_codes::FAILURE;
         };
 
-        // 設定と正本ファイル（通信しない）
+        // 設定と正本ファイル（通信しない）。新規作成は、パッケージ・ソースの検査と読み込みもここで済ませる
         let prepared = config::load(amo.config_path.as_deref(), None, None, true, &self.paths)
-            .and_then(|config| Ok((select_addons(&config, amo)?, config)));
-        let (targets, config) = match prepared {
+            .and_then(|config| {
+                let targets = select_addons(&config, amo)?;
+                let plan = amo
+                    .create
+                    .as_ref()
+                    .map(|options| prepare_create(&targets[0], &amo.addons[0], options))
+                    .transpose()?;
+                Ok((targets, plan, config))
+            });
+        let (targets, plan, config) = match prepared {
             Ok(v) => v,
             Err(e @ (Error::Config(_) | Error::Usage(_))) => {
                 self.errln(&error_line(&e.message()));
@@ -110,20 +122,26 @@ impl CliApp<'_> {
         let name = amo.action.name();
         log(&format!("amo {name} を実行します"), LogLevel::Info);
         let client = AmoClient::new(&setup.endpoints, &credentials, cancel);
-        let result = match amo.action {
-            AmoAction::Pull => self.amo_pull(&client, &targets, &redactor),
-            AmoAction::Diff => self.amo_diff(&client, &targets, &redactor),
-            // 引数の検査で 1 件に限っている
-            AmoAction::Push => self.amo_push(&client, &targets[0], &redactor),
+        let result = match (amo.action, plan) {
+            (AmoAction::Pull, _) => self.amo_pull(&client, &targets, &redactor),
+            (AmoAction::Diff, _) => self.amo_diff(&client, &targets, &redactor),
+            // push と create は、引数の検査で 1 件に限っている
+            (AmoAction::Push, _) => self.amo_push(&client, &targets[0], &redactor),
+            (AmoAction::Create, Some(plan)) => {
+                self.amo_create(&client, &targets[0], &amo.addons[0], plan, &redactor)
+            }
+            // 引数の解釈で、create には必ず指定がそろう
+            (AmoAction::Create, None) => Ok(exit_codes::USAGE),
         };
         match result {
             Ok(code) => code,
-            Err(e) => self.amo_error(name, &e, &redactor),
+            Err(e) => self.amo_error(amo, &e, &redactor),
         }
     }
 
     /// 失敗の出力と終了コード
-    fn amo_error(&self, name: &str, error: &Error, redactor: &Redactor) -> i32 {
+    fn amo_error(&self, command: &AmoCommand, error: &Error, redactor: &Redactor) -> i32 {
+        let name = command.action.name();
         let message = redactor.apply(&error.message());
         if !matches!(error, Error::Cancelled) {
             log_error_detail(
@@ -146,7 +164,12 @@ impl CliApp<'_> {
             }
             Error::OutcomeUnknown(_) => {
                 self.errln(&error_line(&message));
-                self.errln(trs!("amo.outcome_unknown_check_with_diff"));
+                match command.addons.first() {
+                    Some(guid) if command.action == AmoAction::Create => self.errln(
+                        &redactor.apply(&tr!("amo.create_outcome_unknown_next_steps", guid = guid)),
+                    ),
+                    _ => self.errln(trs!("amo.outcome_unknown_check_with_diff")),
+                }
                 exit_codes::OUTCOME_UNKNOWN
             }
             _ => {
@@ -236,6 +259,67 @@ impl CliApp<'_> {
         self.outln(&redactor.apply(&format_push(&report)));
         Ok(exit_codes::SUCCESS)
     }
+
+    /// 新規作成 → 作成結果の表示 → ソースの添付 → 掲載情報の書き込み
+    fn amo_create(
+        &self,
+        client: &AmoClient<'_>,
+        expected: &ExpectedAddon,
+        guid: &str,
+        plan: CreatePlan,
+        redactor: &Redactor,
+    ) -> Result<i32> {
+        let progress = self.amo_progress(redactor);
+        let (created, source) = create::create(client, plan, &progress)?;
+        self.outln(&format!("== {guid}"));
+        self.outln(&redactor.apply(&tr!(
+            "amo.create_created",
+            guid = created.guid,
+            id = created.id,
+            slug = created.slug,
+            status = created.status,
+            version = created.version
+        )));
+
+        // ここから先の失敗は、アドオンが作成済みなので、何であっても「一部だけ反映」（6）
+        let rest = || -> Result<()> {
+            match source {
+                Some(source) => {
+                    progress(trs!("amo.create_attaching_the_source"));
+                    create::attach_source(client, &created, source)?;
+                    self.outln(trs!("amo.create_source_attached"));
+                }
+                None => self.errln(trs!("amo.create_source_reminder")),
+            }
+            // 設定の addon は大文字小文字が違いうるので、作成した GUID で読み書きする
+            let mut expected = expected.clone();
+            expected.addon = guid.to_string();
+            let report = services::push(client, &expected, &progress)?;
+            self.outln(&redactor.apply(&format_push(&report)));
+            Ok(())
+        };
+        rest().map_err(|e| {
+            Error::OutcomeUnknown(tr!("amo.create_partly_done", error = e.message()))
+        })?;
+        Ok(exit_codes::SUCCESS)
+    }
+}
+
+/// `create` の通信前の検査（ZIP の形式・manifest・ソース）と、送る本文の用意
+fn prepare_create(
+    expected: &ExpectedAddon,
+    guid: &str,
+    options: &AmoCreateOptions,
+) -> Result<CreatePlan> {
+    let package = check_zip(&options.package)?;
+    let source = options.source.as_deref().map(|s| PathBuf::from(s.trim()));
+    create::prepare(
+        expected,
+        guid,
+        &package,
+        &options.license,
+        source.as_deref(),
+    )
 }
 
 /// 対象のアドオンを選んで期待値を作る。`--item` はすべて設定に存在する必要がある（打ち間違いで別のアドオンに
@@ -516,6 +600,7 @@ mod tests {
             locales: locales.iter().map(|l| l.to_string()).collect(),
             config_path: None,
             yes: false,
+            create: None,
         }
     }
 
@@ -1170,7 +1255,7 @@ mod tests {
                     crate::app_paths::AppPaths::new("unused", "unused"),
                     opener,
                 );
-                app.amo_error("diff", &error, &redactor)
+                app.amo_error(&command(&[], &[]), &error, &redactor)
             };
             (code, String::from_utf8(err).unwrap())
         }

@@ -48,7 +48,7 @@
       return parts.join(`
 `);
     };
-    const allDialogs = () => [...document.querySelectorAll("[role=dialog], [role=alertdialog]")].filter((d) => visible(d) && text(d) && !(GUIDE !== null && text(d).includes(GUIDE)));
+    const allDialogs = () => [...document.querySelectorAll("[role=dialog], [role=alertdialog]")].filter((d) => visible(d) && text(d) && !d.closest("nav, [role=navigation]") && !(GUIDE !== null && text(d).includes(GUIDE)));
     const inDialog = (el) => !!el.closest("[role=dialog], [role=alertdialog]");
     const sources = {
       combobox: () => [...document.querySelectorAll("[role=combobox]")].filter(visible),
@@ -76,7 +76,13 @@
       fileInput: () => [...document.querySelectorAll("input[type=file]")],
       slotImage: () => [],
       imageButton: () => [],
-      listboxOption: () => [...document.querySelectorAll("[role=option]")]
+      listboxOption: () => [...document.querySelectorAll("[role=option]")],
+      itemRow: () => [...document.querySelectorAll("table tbody tr")],
+      dialogFileInput: () => {
+        const d = allDialogs();
+        return d.length === 1 ? [...d[0].querySelectorAll("input[type=file]")] : [];
+      },
+      radio: () => [...document.querySelectorAll("input[type=radio]")].filter((r) => visible(r) && !inDialog(r))
     };
     const slotRoot = (input) => {
       let cur = input;
@@ -172,6 +178,38 @@
         width: Math.round(r.width),
         height: Math.round(r.height)
       };
+    };
+    const rowInfo = (el, i) => {
+      const link = el.querySelector("a[href]");
+      const name = [...link?.querySelectorAll("div") ?? []].find((d) => !d.closest('[aria-hidden="true"]') && !d.querySelector("div, span, img, [aria-hidden]") && text(d) !== "");
+      return {
+        index: i,
+        tag: el.tagName.toLowerCase(),
+        text: name ? text(name) : "",
+        label: "",
+        disabled: false,
+        readOnly: false,
+        type: "",
+        expanded: null,
+        checked: null,
+        dataValue: link?.getAttribute("href") || ""
+      };
+    };
+    const dialogInputInfo = (el, i) => ({
+      ...info(el, i),
+      accept: el.getAttribute("accept") || ""
+    });
+    const radioInfo = (el, i) => ({
+      ...info(el, i),
+      label: labelledByTexts(el).join(`
+`),
+      checked: !!el.checked
+    });
+    const infos = {
+      fileInput: fileInfo,
+      itemRow: rowInfo,
+      dialogFileInput: dialogInputInfo,
+      radio: radioInfo
     };
     const get = (kind, i) => {
       const el = (store[kind] || [])[i];
@@ -466,13 +504,11 @@
       collect: (kind) => {
         const els = sources[kind]();
         store[kind] = els;
-        if (kind === "fileInput")
-          return els.map(fileInfo);
         if (kind === "listboxOption") {
           const lists = [...document.querySelectorAll("[role=listbox]")];
           return els.map((el, i) => optionInfo(el, i, lists));
         }
-        return els.map(info);
+        return els.map(infos[kind] ?? info);
       },
       collectSlot: (kind, slotIndex) => {
         const input = (store.fileInput || [])[slotIndex];

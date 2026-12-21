@@ -22,10 +22,11 @@ Es läuft als einzelnes Befehlszeilenwerkzeug (`edictora.exe`), ist in Rust gesc
 - **pull**: liest die aktuellen Werte aus dem Dashboard (Beschreibung, offizielle URL, Homepage-URL und Support-URL). Nur lesend.
 - **diff**: zeigt die Unterschiede zu Ihren Quelldateien. Nur lesend und der Standardbefehl.
 - **push**: schreibt nur die abweichenden Felder um, **speichert sie als Entwurf**, lädt die Seite neu und prüft die gespeicherten Werte anhand Ihrer Quelldateien.
-- **Bilder**: Hat ein Eintrag in der Konfiguration `images`, behandeln `pull`, `diff` und `push` auch seine Store-Bilder (Shop-Symbol, Screenshots, kleine Werbekachel und Marquee). Mit `--only text|images|privacy` und `--image-scope all|global|localized` lässt sich das eingrenzen.
+- **Bilder**: Hat ein Eintrag in der Konfiguration `images`, behandeln `pull`, `diff` und `push` auch seine Store-Bilder (Shop-Symbol, Screenshots, kleine Werbekachel und Marquee). Mit `--only text|images|privacy|distribution` und `--image-scope all|global|localized` lässt sich das eingrenzen.
 - **Registerkarte „Datenschutz“**: Hat ein Eintrag in der Konfiguration `privacy`, behandeln `pull`, `diff` und `push` auch die Registerkarte „Datenschutz“ des Dashboards (Privacy practices: Beschreibung des einzigen Zwecks, Begründung jeder Berechtigung und Angaben zur Datennutzung). Mit `--only privacy` lässt sich das eingrenzen. Es wird nur als Entwurf gespeichert und nie zur Prüfung eingereicht.
 - **submit**: reicht ein Element zur Prüfung ein. Die Einstellung „Nach der Prüfung automatisch veröffentlichen“ wird dabei nicht geändert.
-- **amo**: verwaltet ohne Chrome die Einträge von Firefox-Add-ons über die AMO-API v5 (`amo pull` / `amo diff` / `amo push`; Schreibvorgänge erfordern genau ein `--item` und `--yes`).
+- **create**: legt aus einem Paket (ZIP) einen neuen CWS-Artikel (Entwurf) an; erfordert `--package` und `--yes` ([Neuen Artikel anlegen](#neuen-artikel-anlegen-create)).
+- **amo**: verwaltet ohne Chrome die Einträge von Firefox-Add-ons über die AMO-API v5 (`amo pull` / `amo diff` / `amo push`, neue Add-ons mit `amo create`; Schreibvorgänge erfordern genau ein `--item` und `--yes`).
 - **api**: ruft die Chrome Web Store API direkt auf, ohne Chrome zu öffnen (Hochladen, Veröffentlichen, Status, Statistiken usw.; Schreibvorgänge erfordern `--yes`).
 - **login**: öffnet Chrome mit dem eigenen Profil, damit Sie sich selbst bei Google anmelden können.
 - **update**: lädt eine neuere Version herunter und installiert sie, falls es eine gibt. Bei einer Installation mit Setup läuft das außerdem automatisch bei Ihrer Windows-Anmeldung; die Portable-Version aktualisieren Sie manuell mit `current\edictora.exe update`.
@@ -114,6 +115,22 @@ Fügen Sie einem Eintrag `category` hinzu, um die Store-Kategorie (das Feld „K
 - Ein Eintrag kann `category` ohne `locales` haben (nur Kategorie).
 - Funktioniert nur, solange das Dashboard auf Japanisch angezeigt wird (die englischen Bezeichnungen sind nicht verifiziert).
 
+#### Sprache (Artikel ohne `_locales`, optional)
+
+Hat das Paket kein `_locales`, wird die Sprache des Eintrags im Feld „Sprache“ des Dashboards festgelegt. Mit `language` beim Artikel (ein Optionswert wie `ja`, `en` oder `en_US`) kann sie gelesen, verglichen und als Entwurf gespeichert werden. **Ohne Angabe wird sie nicht angefasst.**
+
+```jsonc
+"language": "ja"
+```
+
+- Gehört zu `--only text`; `--locale` filtert sie nicht. Wenn Sie `locales` angeben, darf es nur diese eine Sprache sein (`en_US` entspricht `en-US`).
+- `push` setzt die Sprache vor dem Eintrag. Für Artikel mit `_locales` nicht verwendbar (Abbruch ohne Änderung).
+- Änderungen nur bei japanischem Dashboard.
+
+#### Sichtbarkeit (optional)
+
+Mit `visibility` (`public` oder `unlisted`) beim Artikel kann die Sichtbarkeit auf der Registerkarte „Vertrieb“ gelesen, verglichen und als Entwurf gespeichert werden. **Ohne Angabe wird sie nicht angefasst.** Preise und Regionen werden nicht behandelt. `private` ist nicht zulässig (Exit-Code 2). Mit `--only distribution` eingrenzbar. Funktioniert nur bei japanischem Dashboard.
+
 #### Store-Bilder (optional)
 
 Fügen Sie einem Eintrag `images` hinzu, um seine Store-Bilder zu verwalten. Wie bei allen anderen Feldern **werden Schlüssel, die Sie weglassen, nie angetastet**. Pfade sind relativ zu `baseDir`.
@@ -190,6 +207,17 @@ Chrome öffnet sich mit dem eigenen Profil. Melden Sie sich dort bei Google an u
 - Standardmäßig wartet es bis zu 10 Minuten. Mit `--wait <minutes>` stellen Sie 1 bis 120 Minuten ein.
 - Edictora verarbeitet nie Ihr Passwort oder Bestätigungscodes; Sie geben sie selbst ein.
 
+#### Neuen Artikel anlegen (`create`)
+
+```powershell
+edictora create --package build\extension.zip --yes
+```
+
+- Lädt ein Manifest-V3-Paket (ZIP) hoch, legt einen Artikel als Entwurf an und zeigt die neue ID und die nächsten Schritte (`itemId` in `items[]` eintragen → `push` → `submit`). Die Konfigurationsdatei wird nicht geändert. `--item`, `--locale` und `--only` sind nicht erlaubt.
+- **Ein Entwurf kann weder gelöscht noch rückgängig gemacht werden.** Gibt es bereits einen gleichnamigen Artikel oder ist das Limit erreicht, wird nichts angelegt (Exit-Code 4).
+- Exit-Code 6 bedeutet, dass nach Übergabe der Datei nicht bestätigt werden kann, ob der Artikel angelegt wurde. **Führen Sie `create` nicht erneut aus**, sondern prüfen Sie die Liste im Dashboard und tragen Sie gegebenenfalls die ID des Entwurfs in `items[]` ein.
+- Funktioniert nur bei japanischem Dashboard. Über MCP nicht verfügbar.
+
 ### 3. Vergleichen und aktualisieren
 
 ```powershell
@@ -206,9 +234,9 @@ edictora submit --item <id> --yes               # Submit one item for review
 | 1 | Laufzeitfehler (eine Dashboard-Operation ist fehlgeschlagen, Abweichung bei der Prüfung, dasselbe Chrome-Profil wird von einem anderen edictora verwendet usw.) |
 | 2 | Ungültige Argumente oder Konfiguration oder fehlende bzw. ungültige Umgebungsvariablen `CWS_*` (`api`) / `AMO_JWT_*` (`amo`) (Chrome wird nicht geöffnet) |
 | 3 | Unterschiede gefunden (`diff` oder `push` ohne `--yes`) |
-| 4 | Schreibvorgang abgebrochen (Prüfung ausstehend oder der Status konnte nicht ermittelt werden; bei `amo`: keine öffentliche, aktivierte Erweiterung – mit `amo diff` prüfen) |
+| 4 | Schreibvorgang abgebrochen (Prüfung ausstehend oder der Status konnte nicht ermittelt werden; bei `amo`: keine aktivierte Erweiterung mit Status öffentlich, zur Prüfung eingereicht oder unvollständig – mit `amo diff` prüfen; bei `amo create`: die GUID existiert bereits; bei `create`: gleichnamiger Artikel vorhanden oder Limit erreicht) |
 | 5 | Anmeldung erforderlich (das automatische Warten auf die Anmeldung wurde nicht abgeschlossen, oder die Anmeldung ist mitten in der Arbeit abgelaufen; bei erneutem Ausführen wird bei Bedarf ein Anmeldefenster geöffnet) |
-| 6 | Ergebnis unbekannt oder nur teilweise übernommen (nur Schreibvorgänge von `api` und `amo`; vor einem neuen Versuch mit `api status` / `amo diff` prüfen) |
+| 6 | Ergebnis unbekannt oder nur teilweise übernommen (Schreibvorgänge von `api` und `amo` sowie `create`; vor einem neuen Versuch mit `api status` / `amo diff` / der Liste im Dashboard prüfen) |
 | 130 | Unterbrochen (Strg+C) |
 
 Fortschrittsmeldungen gehen an die Standardfehlerausgabe, Ergebnisse an die Standardausgabe.
@@ -350,9 +378,10 @@ Wenn Sie ein MCP-Gateway verwenden (etwa Toolport), registrieren Sie denselben B
 - `name` und `summary` akzeptieren eine Zeichenfolge oder dasselbe `file` / `sectionStart` / `sectionEnd`-Objekt wie `description`. `description` und `privacyPolicy` werden als reiner Text behandelt: Markdown-Zeichen werden maskiert, damit sie wie geschrieben erscheinen, und URLs, aus denen AMO Links macht, gelten weiterhin als gleich.
 - Die Authentifizierung nutzt die Umgebungsvariablen `AMO_JWT_ISSUER` und `AMO_JWT_SECRET` (Ihr AMO-API-Schlüssel). Der Endpunkt lässt sich nicht ändern. Fehlen sie oder sind sie ungültig, stoppt das Programm vor jeder Anfrage mit Exitcode 2. Pro Anfrage wird ein JWT erzeugt; beim Laden von Bildern wird es nie mitgeschickt.
 - `pull` und `diff` zeigen nur an. `diff` endet mit 3 bei Unterschieden und mit 1, wenn ein Feld nicht vergleichbar ist (etwa ein Symbol in anderer Größe).
-- `push` erfordert genau ein `--item` und `--yes`, liest und vergleicht immer zuerst und schreibt nur in öffentliche, nicht deaktivierte Erweiterungen (sonst Exitcode 4). Reihenfolge: Felder, Datenschutzerklärung, Screenshots (anlegen, umsortieren, übrige löschen), Symbol; danach wird zur Prüfung neu gelesen. **AMO kann diese Änderungen sofort und ohne Prüfung veröffentlichen.**
+- `push` erfordert genau ein `--item` und `--yes`, liest und vergleicht immer zuerst und schreibt nur in nicht deaktivierte Erweiterungen mit Status öffentlich, zur Prüfung eingereicht oder unvollständig (sonst Exitcode 4). Reihenfolge: Felder, Datenschutzerklärung, Screenshots (anlegen, umsortieren, übrige löschen), Symbol; danach wird zur Prüfung neu gelesen. **AMO kann diese Änderungen sofort und ohne Prüfung veröffentlichen.**
 - Exitcode 6 (Ergebnis unbekannt oder teilweise angewendet) bedeutet: vor einem erneuten Versuch `edictora amo diff` ausführen. Schreibvorgänge werden nie automatisch wiederholt.
-- Noch nicht mit der echten AMO-API geprüft (zum Beispiel das Löschen von Vorschaubildern, Bild-Hosts und die Verkleinerung des Symbols).
+- `amo create --item <guid> --package <Datei> --license <slug> [--source <Archiv>] --yes` legt ein neues gelistetes Add-on an (dabei wird die erste Version zur Prüfung eingereicht) und schreibt dann den Eintrag wie `push`. Der Konfigurationseintrag mit diesem GUID als `addon` braucht `categories` sowie eine Sprache mit `name` und `summary`; die `manifest.json` des Pakets muss dieselbe `browser_specific_settings.gecko.id` angeben. `--source` (`.zip`, `.tar.gz`, `.tgz`, `.tar.bz2`) hängt den Quellcode an, den AMO bei gebündeltem oder minifiziertem Code verlangt. Eine vorhandene GUID stoppt mit Exitcode 4; nach Exitcode 6 zuerst mit `edictora amo pull` prüfen.
+- Noch nicht mit der echten AMO-API geprüft (zum Beispiel das Löschen von Vorschaubildern, Bild-Hosts, die Verkleinerung des Symbols und `amo create` insgesamt).
 
 ## Schutzmechanismen
 
