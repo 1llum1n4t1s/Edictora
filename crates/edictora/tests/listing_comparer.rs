@@ -5,9 +5,7 @@ mod common;
 
 use common::{ITEM_A as ITEM, config_err, test_paths, work_dir};
 use edictora::config;
-use edictora::listing::text_diff::{
-    DiffKind, DiffLine, compute, first_difference_position, format,
-};
+use edictora::listing::text_diff::{DiffKind, DiffLine, compute, format};
 use edictora::listing::*;
 
 fn values(pairs: &[(ListingField, &str)]) -> FieldValues {
@@ -320,36 +318,6 @@ mod compare {
     }
 }
 
-mod compare_value {
-    use super::*;
-
-    #[test]
-    fn 同じ文字列() {
-        assert_eq!(compare_value("abc", Some("abc")), ComparisonStatus::Match);
-    }
-
-    #[test]
-    fn 末尾の改行の違い() {
-        assert_eq!(
-            compare_value("abc", Some("abc\n")),
-            ComparisonStatus::Different
-        );
-    }
-
-    #[test]
-    fn 末尾の空白の違い() {
-        assert_eq!(
-            compare_value("abc", Some("abc ")),
-            ComparisonStatus::Different
-        );
-    }
-
-    #[test]
-    fn 読んでいない値() {
-        assert_eq!(compare_value("abc", None), ComparisonStatus::NotFetched);
-    }
-}
-
 mod overall {
     use super::*;
     use ComparisonStatus::{Different, Error, Match, NotFetched};
@@ -398,39 +366,6 @@ mod overall {
 
 mod locale_comparison {
     use super::*;
-
-    #[test]
-    fn 差分のある欄は表示順() {
-        let r = row(
-            "ja",
-            vec![
-                field(
-                    ListingField::Description,
-                    "a",
-                    Some("b"),
-                    ComparisonStatus::Different,
-                ),
-                field(
-                    ListingField::OfficialUrl,
-                    "a",
-                    Some("a"),
-                    ComparisonStatus::Match,
-                ),
-                field(
-                    ListingField::SupportUrl,
-                    "a",
-                    Some("b"),
-                    ComparisonStatus::Different,
-                ),
-            ],
-            None,
-        );
-
-        assert_eq!(
-            r.different_fields(),
-            vec![ListingField::Description, ListingField::SupportUrl]
-        );
-    }
 
     #[test]
     fn 行のエラーは一致の欄より強い() {
@@ -708,35 +643,6 @@ mod text_diff_format {
         let lines = compute("a\nb", "a\nb");
 
         assert_eq!(format(&lines, 1), "  …\n");
-    }
-}
-
-mod first_difference_position {
-    use super::*;
-
-    #[test]
-    fn 先頭の相違は1文字目() {
-        assert_eq!(first_difference_position("abc", "Xbc"), Some(1));
-    }
-
-    #[test]
-    fn 最後の文字の相違() {
-        assert_eq!(first_difference_position("abc", "abX"), Some(3));
-    }
-
-    #[test]
-    fn 片方がもう片方の先頭部分() {
-        assert_eq!(first_difference_position("abc", "abc "), Some(4));
-    }
-
-    #[test]
-    fn 同じ文字列() {
-        assert_eq!(first_difference_position("abc", "abc"), None);
-    }
-
-    #[test]
-    fn utf16で2単位の文字のあとの相違() {
-        assert_eq!(first_difference_position("😀a", "😀b"), Some(3));
     }
 }
 

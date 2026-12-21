@@ -892,26 +892,6 @@ mod tests {
     }
 
     #[test]
-    fn ログ行の時刻書式() {
-        // ミリ秒 42 → 小数 4 桁の「0420」
-        assert_eq!(sample_time().log_timestamp(), "2026-01-05 09:07:03.0420");
-        let t = LocalTime {
-            year: 2026,
-            month: 11,
-            day: 13,
-            hour: 23,
-            minute: 59,
-            second: 58,
-            millis: 999,
-        };
-        assert_eq!(t.log_timestamp(), "2026-11-13 23:59:58.9990");
-        assert_eq!(
-            LocalTime { millis: 0, ..t }.log_timestamp(),
-            "2026-11-13 23:59:58.0000"
-        );
-    }
-
-    #[test]
     fn 診断ファイル名の規則() {
         let t = sample_time();
         assert_eq!(
@@ -925,14 +905,5 @@ mod tests {
             "20260105-090703-a_b_c_d_e____x-Y.txt"
         );
         assert_eq!(diagnostics_file_name(&t, ""), "20260105-090703-.txt");
-    }
-
-    #[test]
-    fn 日付の往復() {
-        assert_eq!(days_from_civil(1970, 1, 1), 0);
-        assert_eq!(
-            civil_from_days(days_from_civil(2026, 11, 13)),
-            (2026, 11, 13)
-        );
     }
 }

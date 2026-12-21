@@ -1421,15 +1421,21 @@ mod create {
 
     /// manifest.json だけの無圧縮 ZIP（CRC は読まれないので 0）
     fn package() -> Vec<u8> {
+        package_with(None)
+    }
+
+    fn package_with(default_locale: Option<&str>) -> Vec<u8> {
         let name = b"manifest.json";
-        let manifest = json!({
+        let mut manifest = json!({
             "manifest_version": 3,
             "name": "New Name",
             "version": "1.0.0",
             "browser_specific_settings": { "gecko": { "id": GUID } }
-        })
-        .to_string()
-        .into_bytes();
+        });
+        if let Some(code) = default_locale {
+            manifest["default_locale"] = json!(code);
+        }
+        let manifest = manifest.to_string().into_bytes();
         let mut common = vec![0u8; 12]; // フラグ・方式・時刻・日付・CRC
         common.extend_from_slice(&(manifest.len() as u32).to_le_bytes());
         common.extend_from_slice(&(manifest.len() as u32).to_le_bytes());
@@ -1521,6 +1527,31 @@ mod create {
         amo(dir, fake, &config, &args)
     }
 
+    /// 要求の JWT のペイロードから `exp - iat` を求める
+    fn jwt_lifetime(request: &Recorded) -> u64 {
+        let header = request.header("authorization").expect("Authorization");
+        let payload = header.split('.').nth(1).expect("JWT のペイロード");
+        let mut bytes = Vec::new();
+        let (mut buffer, mut bits) = (0u32, 0);
+        for c in payload.bytes() {
+            let value = match c {
+                b'A'..=b'Z' => c - b'A',
+                b'a'..=b'z' => c - b'a' + 26,
+                b'0'..=b'9' => c - b'0' + 52,
+                b'-' => 62,
+                _ => 63,
+            };
+            buffer = (buffer << 6) | u32::from(value);
+            bits += 6;
+            if bits >= 8 {
+                bits -= 8;
+                bytes.push((buffer >> bits) as u8);
+            }
+        }
+        let claims: Value = serde_json::from_slice(&bytes).expect("JSON のペイロード");
+        claims["exp"].as_u64().unwrap() - claims["iat"].as_u64().unwrap()
+    }
+
     fn new_store() -> Shared {
         let mut addon = base_addon();
         addon["status"] = json!("nominated");
@@ -1566,6 +1597,19 @@ mod create {
             ]
         );
         assert!(writes[0].is_multipart() && writes[2].is_multipart());
+        // JWT の有効期間は、ファイルを送る要求（アップロードとソース添付）だけ 300 秒
+        for request in fake.recorded() {
+            let is_upload = (request.method == "POST" && request.path == "/api/v5/addons/upload/")
+                || (request.method == "PATCH" && request.path.contains("/versions/"));
+            let expected = if is_upload { 300 } else { 60 };
+            assert_eq!(
+                jwt_lifetime(&request),
+                expected,
+                "{} {}",
+                request.method,
+                request.path
+            );
+        }
         assert_eq!(
             writes[1].json_body(),
             json!({
@@ -1626,6 +1670,45 @@ mod create {
         assert_eq!(run.code, 2, "{}", run.err);
         assert!(run.err.contains(GUID), "{}", run.err);
         assert!(fake.lines().is_empty());
+    }
+
+    #[test]
+    fn 既定ロケールになる言語の名前と要約が設定に無ければ通信せず2() {
+        let dir = "amo-flow-create-default-locale";
+        let work = work_dir(dir);
+        std::fs::create_dir_all(&work).unwrap();
+        let package_path = work.join("addon.xpi");
+        // en-US は名前も要約もあるが、manifest の言語のほうが既定ロケールになる
+        let config = json!({ "amoAddons": [{
+            "addon": GUID,
+            "categories": ["bookmarks"],
+            "locales": { "en-US": { "name": "New Name", "summary": "Does a thing." } }
+        }] });
+
+        for (declared, expected) in [("ja", "ja"), ("pt_BR", "pt-BR")] {
+            std::fs::write(&package_path, package_with(Some(declared))).unwrap();
+            let fake = Fake::start(create_handler(new_store(), created_reply));
+
+            let run = amo(
+                dir,
+                &fake,
+                &config,
+                &[
+                    "create",
+                    "--item",
+                    GUID,
+                    "--package",
+                    package_path.to_str().unwrap(),
+                    "--license",
+                    "MPL-2.0",
+                    "--yes",
+                ],
+            );
+
+            assert_eq!(run.code, 2, "{}", run.err);
+            assert!(run.err.contains(expected), "{}", run.err);
+            assert!(fake.lines().is_empty());
+        }
     }
 
     #[test]

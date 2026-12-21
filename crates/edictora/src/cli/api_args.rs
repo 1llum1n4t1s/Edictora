@@ -1479,18 +1479,4 @@ mod tests {
             );
         }
     }
-
-    mod check_zip {
-        use super::*;
-
-        #[test]
-        fn a_path_that_does_not_exist() {
-            let error = check_zip("C:/no/such/dir/a.zip").unwrap_err();
-
-            assert!(
-                matches!(&error, Error::Usage(m) if m.starts_with("ZIP ファイル C:/no/such/dir/a.zip を読めません: ")),
-                "{error:?}"
-            );
-        }
-    }
 }

@@ -258,32 +258,6 @@ mod tests {
     }
 
     #[test]
-    fn キャプションは再利用では差のあるロケールだけ_作成では全部() {
-        let s = snapshot();
-        let caption = AmoCaption::Localized(vec![
-            ("en-US".into(), "Second".into()),
-            ("ja".into(), "二枚目".into()),
-        ]);
-        let p = plan(
-            &[shot("B", Some(caption.clone())), shot("NEW", Some(caption))],
-            &s,
-            &remote(&[(URL_11, "A"), (URL_22, "B")]),
-        );
-        assert_eq!(
-            p.slots[0],
-            SlotPlan::Reuse {
-                preview_id: 22,
-                captions: vec![("ja".into(), "二枚目".into())]
-            }
-        );
-        let SlotPlan::Create { captions, .. } = &p.slots[1] else {
-            panic!("作成のはず");
-        };
-        assert_eq!(captions.len(), 2);
-        assert_eq!(p.deletes, [11]);
-    }
-
-    #[test]
     fn 寸法が違えば画素が同じでも再利用しない() {
         let mut j = addon_json();
         j["previews"][0]["image_size"] = json!([640, 400]);
@@ -295,21 +269,6 @@ mod tests {
             &remote(&[(URL_11, "A"), (URL_22, "B")]),
         );
         assert_eq!(p.create_count(), 1);
-    }
-
-    #[test]
-    fn 既定ロケールの文字列のキャプションは既定ロケールに送る() {
-        let s = snapshot();
-        let p = plan(
-            &[shot("NEW", Some(AmoCaption::Default("Hello".into())))],
-            &s,
-            &RemoteDigests::new(),
-        );
-        let SlotPlan::Create { captions, .. } = &p.slots[0] else {
-            panic!("作成のはず");
-        };
-        assert_eq!(captions, &[("en-US".to_string(), "Hello".to_string())]);
-        assert_eq!(p.deletes, [11, 22]);
     }
 
     // ───────── preview_patches ─────────

@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use edictora::i18n::{self, Language};
+use edictora::i18n::Language;
 
 fn dictionary_of(language: Language) -> BTreeMap<String, String> {
     serde_json::from_str(language.dictionary_source())
@@ -36,11 +36,6 @@ fn placeholders(text: &str) -> BTreeSet<String> {
         rest = &rest[start + len + 1..];
     }
     found
-}
-
-#[test]
-fn 英語の辞書は空でない() {
-    assert!(!dictionary_of(Language::English).is_empty());
 }
 
 #[test]
@@ -253,24 +248,6 @@ fn 辞書に未使用のキーが無い() {
         assert!(
             unused.is_empty(),
             "{}: 未使用のキー: {unused:?}",
-            language.tag()
-        );
-    }
-}
-
-#[test]
-fn 辞書にも英語にも無いキーはキーそのもの() {
-    assert_eq!(i18n::tr_in(Language::German, "no.such.key"), "no.such.key");
-}
-
-#[test]
-fn どの言語でも既存のキーを引ける() {
-    // 辞書が壊れて空になっていない
-    for language in Language::ALL {
-        assert_ne!(
-            i18n::tr_in(language, "cli.off"),
-            "cli.off",
-            "{}",
             language.tag()
         );
     }

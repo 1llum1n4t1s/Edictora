@@ -679,6 +679,7 @@
   "amo.create_file_size_is_not_valid": "Não é um arquivo, está vazio ou tem mais de 200 MB: {path}",
   "amo.create_needs_categories": "Complemento {addon}: para criá-lo é preciso pelo menos uma entrada em categories no arquivo de configuração",
   "amo.create_needs_name_and_summary": "Complemento {addon}: para criá-lo é preciso um idioma com name e um idioma com summary",
+  "amo.create_needs_default_locale": "Complemento {addon}: o AMO deve usar {locale} como idioma padrão, portanto a configuração precisa de name e summary para {locale}",
   "amo.create_cannot_read_the_package": "Não é possível ler o pacote: {path}: {error}",
   "amo.create_manifest_has_no_gecko_id": "manifest.json não tem gecko id (browser_specific_settings.gecko.id): {path}",
   "amo.create_gecko_id_does_not_match": "O gecko id do manifest.json ({actual}) não corresponde a --item ({expected})",

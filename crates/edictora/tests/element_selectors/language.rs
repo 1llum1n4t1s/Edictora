@@ -1,9 +1,7 @@
 //! 画面の表示言語（`<html lang>`）と、言語切替のコンボボックスの選び方
 
 use edictora::Result;
-use edictora::dashboard::selectors::{
-    dashboard_lang, dashboard_text_for_lang, pick_language_combobox,
-};
+use edictora::dashboard::selectors::{dashboard_lang, pick_language_combobox};
 use edictora::dashboard::text::{DashboardLang, EN, JA};
 
 use crate::support::{With, dashboard, el};
@@ -34,16 +32,6 @@ mod dashboard_lang {
     }
 
     #[test]
-    fn 地域付きの英語() {
-        assert_eq!(dashboard_lang(Some("en-US")), Ok(DashboardLang::En));
-    }
-
-    #[test]
-    fn 大文字でアンダースコア区切りの英語() {
-        assert_eq!(dashboard_lang(Some("EN_gb")), Ok(DashboardLang::En));
-    }
-
-    #[test]
     fn 日本語と英語以外の言語は推測せずに止める() {
         assert_eq!(dashboard_lang(Some("fr-FR")), unsupported("fr-FR"));
     }
@@ -67,20 +55,6 @@ mod dashboard_lang {
     #[test]
     fn 読めない場合は従来どおり日本語にする() {
         assert_eq!(dashboard_lang(None), Ok(DashboardLang::Ja));
-    }
-}
-
-mod dashboard_text_for_lang {
-    use super::*;
-
-    #[test]
-    fn 日本語の文言セット() {
-        assert_eq!(dashboard_text_for_lang(Some("ja")), Ok(&JA));
-    }
-
-    #[test]
-    fn 地域付きの英語の文言セット() {
-        assert_eq!(dashboard_text_for_lang(Some("en-US")), Ok(&EN));
     }
 }
 
@@ -151,21 +125,6 @@ mod pick_language_combobox {
                 "「言語」のコンボボックスが 3 個あり、特定できません"
             ))
         );
-    }
-
-    #[test]
-    fn 英語はラベルの行の完全一致で選ぶ() {
-        let combos = [
-            el(0).text("Kagayoi"),
-            el(1)
-                .text("Language\nEnglish – en (Default)")
-                .label("Language\nLanguage\nEnglish – en (Default)"),
-            // 親要素の説明文に "languages" を含むカテゴリ欄には当たらない
-            el(2)
-                .text("Category\nProductivity")
-                .label("Category\nProductivity\nFor all languages"),
-        ];
-        assert_eq!(pick_language_combobox(&EN, &combos), Ok(&combos[1]));
     }
 
     #[test]

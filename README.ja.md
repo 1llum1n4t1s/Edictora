@@ -374,7 +374,7 @@ MCP のゲートウェイ（Toolport など）を使っている場合は、ゲ�
 - `pull` と `diff` は表示だけです。`diff` は差分があれば終了コード 3、比較できない欄（別の寸法で配信されたアイコンなど）があれば 1 です。
 - `push` は `--item` をちょうど 1 件と `--yes` が必須で、必ず先に読んで比較し、状態が公開中・審査待ち・未完成で、無効化されていない拡張機能にだけ書きます（それ以外は終了コード 4）。順序は各欄 → プライバシーポリシー → スクリーンショット（作成 → 並べ替え → 不要なものの削除）→ アイコンで、書いた後に読み直して確かめます。**AMO への書き込みは、審査を通さず即座に公開されることがあります。**
 - 終了コード 6（結果不明・一部だけ反映）のときは、再実行の前に `edictora amo diff` で確かめてください。書き込みは自動では再試行しません。
-- `amo create --item <guid> --package <ファイル> --license <slug> [--source <アーカイブ>] --yes` は、新しいアドオンを掲載（listed）として作成し（最初のバージョンを審査に送ります）、続けて `push` と同じ掲載情報を書きます。`addon` がその GUID の設定に `categories` と、`name`・`summary` を持つロケールが必要で、パッケージの `manifest.json` の `browser_specific_settings.gecko.id` は同じ値にします。バンドルや minify をしたコードには AMO がソースを求めるので、`--source`（`.zip`・`.tar.gz`・`.tgz`・`.tar.bz2`）で添付します。同じ GUID があれば終了コード 4 で止まり、終了コード 6 のときは先に `edictora amo pull` で確かめてください。
+- `amo create --item <guid> --package <ファイル> --license <slug> [--source <アーカイブ>] --yes` は、新しいアドオンを掲載（listed）として作成し（最初のバージョンを審査に送ります）、続けて `push` と同じ掲載情報を書きます。`addon` がその GUID の設定に `categories` と、AMO の既定ロケールになる言語（`manifest.json` の `default_locale`。指定が無いか AMO が対応していない言語なら `en-US`）の `name` と `summary` の両方が必要で、パッケージの `manifest.json` の `browser_specific_settings.gecko.id` は同じ値にします。バンドルや minify をしたコードには AMO がソースを求めるので、`--source`（`.zip`・`.tar.gz`・`.tgz`・`.tar.bz2`）で添付します。同じ GUID があれば終了コード 4 で止まり、終了コード 6 のときは先に `edictora amo pull` で確かめてください。
 - 実際の AMO API では未確認です（プレビューの削除・画像の取得先・アイコンの縮小、`amo create` 全体など）。
 
 ## 安全策

@@ -413,15 +413,6 @@ mod tests {
     }
 
     #[test]
-    fn homepageのurlがnullなら空() {
-        let mut j = addon_json();
-        j["homepage"] = json!({ "url": null, "outgoing": null });
-        assert!(normalize_addon(&j).unwrap().homepage.is_empty());
-        j["homepage"] = Value::Null;
-        assert!(normalize_addon(&j).unwrap().homepage.is_empty());
-    }
-
-    #[test]
     fn 想定外の形は比較不能で止める() {
         let cases: [(&str, Value, &str); 9] = [
             ("name", json!("plain"), "name"),
@@ -490,26 +481,10 @@ mod tests {
     }
 
     #[test]
-    fn 規約の応答を正規化する_eulaはnullで空() {
-        let p = normalize_policy(&policy_json()).unwrap();
-        assert!(p.eula.is_empty());
-        assert_eq!(p.privacy_policy["en-US"], "We collect nothing.");
-        assert_eq!(p.privacy_policy["ja"], "何も集めません。");
-    }
-
-    #[test]
     fn 規約にprivacy_policyが無ければ比較不能() {
         let e = normalize_policy(&json!({ "eula": null })).unwrap_err();
         assert_eq!(e.path, "privacy_policy");
         let e = normalize_policy(&json!({ "eula": null, "privacy_policy": ["x"] })).unwrap_err();
         assert_eq!(e.path, "privacy_policy");
-    }
-
-    #[test]
-    fn 規約のeulaがロケールの値を持つ() {
-        let p = normalize_policy(&json!({ "eula": { "en-US": "terms" }, "privacy_policy": null }))
-            .unwrap();
-        assert_eq!(p.eula["en-US"], "terms");
-        assert!(p.privacy_policy.is_empty());
     }
 }

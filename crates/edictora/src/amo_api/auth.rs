@@ -131,16 +131,37 @@ impl AmoCredentials {
         self.new_jwt_with(&jwt::system_unix_time, &jwt::system_random)
     }
 
+    /// 有効期間を指定する [`AmoCredentials::new_jwt`]（ファイルのアップロード用）
+    pub(crate) fn new_jwt_lasting(&self, lifetime_seconds: u64) -> Result<AmoJwt> {
+        jwt_result(jwt::create_jwt_lasting(
+            &self.issuer,
+            &self.secret,
+            lifetime_seconds,
+            &jwt::system_unix_time,
+            &jwt::system_random,
+        ))
+    }
+
     /// 時刻と乱数を注入して JWT を作る（テスト用に公開）
     pub fn new_jwt_with(
         &self,
         now: &dyn Fn() -> u64,
         random: &dyn Fn(&mut [u8]) -> std::io::Result<()>,
     ) -> Result<AmoJwt> {
-        jwt::create_jwt_with(&self.issuer, &self.secret, now, random)
-            .map(AmoJwt)
-            .map_err(|e| Error::Api(tr!("amo.could_not_create_the_jwt", error = e)))
+        jwt_result(jwt::create_jwt_with(
+            &self.issuer,
+            &self.secret,
+            now,
+            random,
+        ))
     }
+}
+
+/// 作成の結果を [`AmoJwt`] にする（失敗の文言に秘密は入れない）
+fn jwt_result(token: std::io::Result<String>) -> Result<AmoJwt> {
+    token
+        .map(AmoJwt)
+        .map_err(|e| Error::Api(tr!("amo.could_not_create_the_jwt", error = e)))
 }
 
 /// 作った JWT（要求のヘッダーに載せる。値は Debug に出さない）

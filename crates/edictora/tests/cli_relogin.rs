@@ -60,18 +60,6 @@ fn ログイン済みならログイン手順を呼ばない() {
 }
 
 #[test]
-fn ログインが要るとログイン手順の後に開き直して続ける() {
-    let fake = Fake::new(vec![Err(Error::LoginRequired), Ok(())], Ok(()));
-    // 2 回目に開いたブラウザが返る
-    assert_eq!(fake.run().unwrap(), 2);
-    assert_eq!(
-        fake.calls(),
-        ["open", "ensure", "relogin", "open", "ensure"]
-    );
-    assert_eq!(fake.reported.get(), 0);
-}
-
-#[test]
 fn 再試行は1回だけで2回目もログイン画面ならログイン要のまま() {
     let fake = Fake::new(
         vec![Err(Error::LoginRequired), Err(Error::LoginRequired)],

@@ -679,6 +679,7 @@
   "amo.create_file_size_is_not_valid": "파일이 아니거나, 비어 있거나, 200 MB를 넘습니다: {path}",
   "amo.create_needs_categories": "부가 기능 {addon}: 만들려면 설정 파일의 categories가 하나 이상 필요합니다",
   "amo.create_needs_name_and_summary": "부가 기능 {addon}: 만들려면 name이 있는 언어와 summary가 있는 언어가 필요합니다",
+  "amo.create_needs_default_locale": "부가 기능 {addon}: AMO의 기본 언어는 {locale}이(가) 될 것으로 예상됩니다. 설정의 {locale}에 name과 summary가 모두 필요합니다",
   "amo.create_cannot_read_the_package": "패키지를 읽을 수 없습니다: {path}: {error}",
   "amo.create_manifest_has_no_gecko_id": "manifest.json에 gecko id(browser_specific_settings.gecko.id)가 없습니다: {path}",
   "amo.create_gecko_id_does_not_match": "manifest.json의 gecko id({actual})가 --item({expected})과 일치하지 않습니다",

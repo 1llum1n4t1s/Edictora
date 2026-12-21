@@ -27,6 +27,7 @@
 | `mcp/` | MCP サーバー（18 ツール）。ツールの中身は `CliApp::run` を呼んで出力をメモリで受けるだけ。[MCP サーバー](mcp-server.md) |
 | `i18n.rs` | 利用者向け出力の表示言語の決定と、辞書（`locales/<タグ>.json`）をキーで引く `tr!` / `trs!`。[表示言語](display-language.md) |
 | `redirect.rs` | MSIX 内のアプリからの保存先リダイレクトの検出と案内。[リダイレクト](storage-redirect.md) |
+| `cng.rs` | Windows の CNG（bcrypt.dll）の FFI（ハッシュ・HMAC・乱数）。`update/hash.rs` と `amo_api/jwt.rs` が使う |
 | `logging.rs` ほか | ログ（publisherId を伏せる）、保存先（`AppPaths`）、エラー型、Ctrl+C |
 
 ## 役割分担の考え方

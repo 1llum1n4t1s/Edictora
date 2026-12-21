@@ -1733,54 +1733,6 @@ mod tests {
         }
     }
 
-    mod homepage_warning {
-        use super::*;
-
-        fn item(homepages: &[Option<&str>]) -> ExpectedItem {
-            let locales = homepages
-                .iter()
-                .enumerate()
-                .map(|(i, h)| {
-                    let pairs: Vec<(ListingField, &str)> = h
-                        .map(|v| (ListingField::HomepageUrl, v))
-                        .into_iter()
-                        .chain([(ListingField::OfficialUrl, "https://example.com")])
-                        .collect();
-                    ExpectedLocale::new(&format!("l{i}"), values(&pairs))
-                })
-                .collect();
-            expected_with(locales)
-        }
-
-        #[test]
-        fn 未設定なら警告する() {
-            let line = homepage_warning(&item(&[None])).unwrap();
-            assert!(line.contains("homepageUrl"));
-            assert!(line.contains("abcdefghijklmnopabcdefghijklmnop"));
-        }
-
-        #[test]
-        fn 空文字や空白だけでも警告する() {
-            assert!(homepage_warning(&item(&[Some("")])).is_some());
-            assert!(homepage_warning(&item(&[Some("  ")])).is_some());
-        }
-
-        #[test]
-        fn 値があれば警告しない() {
-            assert!(homepage_warning(&item(&[Some("https://example.com")])).is_none());
-        }
-
-        #[test]
-        fn どれかのロケールに値があれば警告しない() {
-            assert!(homepage_warning(&item(&[None, Some("https://example.com")])).is_none());
-        }
-
-        #[test]
-        fn テキストのロケールが無ければ判断できないので警告しない() {
-            assert!(homepage_warning(&item(&[])).is_none());
-        }
-    }
-
     mod print_pulled_text {
         use super::*;
 

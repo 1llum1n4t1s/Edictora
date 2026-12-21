@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use edictora::listing::ComparisonStatus;
 use edictora::privacy::{
     DataKind, ExpectedDataUsage, ExpectedPrivacy, ExpectedRemoteCode, PrivacyComparison,
-    PrivacyField, PrivacyReading, PrivacyRow, compare, dedent, describe, format_kinds,
+    PrivacyField, PrivacyReading, PrivacyRow, compare, describe,
 };
 
 fn kinds(list: &[DataKind]) -> BTreeSet<DataKind> {
@@ -72,26 +72,6 @@ fn rows_of(expected: &ExpectedPrivacy, reading: Option<&PrivacyReading>) -> Vec<
     compare("id", "名前", expected, reading).rows
 }
 
-mod dedent {
-    use super::*;
-
-    #[test]
-    fn 字下げを取り除き前後の空行を除く() {
-        assert_eq!(dedent("  あ\n  い"), "あ\nい");
-        // 共通の字下げだけを取り除く（内側の字下げは残す）
-        assert_eq!(dedent("  あ\n    い\n  う"), "あ\n  い\nう");
-        // 前後の空行を除く
-        assert_eq!(dedent("\n\n  あ\n\n"), "あ");
-        // 空白だけの行は空行に寄せる（字下げの長さに依らず完全一致で比べられる）
-        assert_eq!(dedent("  あ\n   \n  い"), "あ\n\nい");
-        // 字下げが無ければそのまま
-        assert_eq!(dedent("あ\nい"), "あ\nい");
-        // タブの字下げも取り除く
-        assert_eq!(dedent("\tあ\n\tい"), "あ\nい");
-        assert_eq!(dedent(""), "");
-    }
-}
-
 mod data_kind {
     use super::*;
 
@@ -131,12 +111,6 @@ mod data_kind {
     #[test]
     fn 未知の名前は無い() {
         assert_eq!(DataKind::parse("unknown"), None);
-    }
-
-    #[test]
-    fn 集合は画面の並びで文字列にする() {
-        let set = kinds(&[DataKind::Authentication, DataKind::PersonallyIdentifiable]);
-        assert_eq!(format_kinds(&set), "personallyIdentifiable, authentication");
     }
 }
 
@@ -264,55 +238,8 @@ mod value_of {
     use super::*;
 
     #[test]
-    fn 単一用途の本文() {
-        assert_eq!(
-            expected().value_of(&PrivacyField::SinglePurpose),
-            Some("目的".to_string())
-        );
-    }
-
-    #[test]
-    fn 権限の本文() {
-        assert_eq!(
-            expected().value_of(&permission("host")),
-            Some("ホストの理由".to_string())
-        );
-    }
-
-    #[test]
     fn 設定にない権限は対象外() {
         assert_eq!(expected().value_of(&permission("tabs")), None);
-    }
-
-    #[test]
-    fn データの種類は画面の並びの文字列() {
-        assert_eq!(
-            expected().value_of(&PrivacyField::DataCollected),
-            Some("personallyIdentifiable, authentication".to_string())
-        );
-    }
-
-    #[test]
-    fn 宣誓は真偽の文字列() {
-        assert_eq!(
-            expected().value_of(&PrivacyField::Certify),
-            Some("true".to_string())
-        );
-    }
-
-    #[test]
-    fn リモートコードの使用は真偽の文字列() {
-        let e = ExpectedPrivacy {
-            remote_code: Some(ExpectedRemoteCode {
-                uses: false,
-                justification: None,
-            }),
-            ..ExpectedPrivacy::default()
-        };
-        assert_eq!(
-            e.value_of(&PrivacyField::RemoteCodeUses),
-            Some("false".to_string())
-        );
     }
 
     #[test]

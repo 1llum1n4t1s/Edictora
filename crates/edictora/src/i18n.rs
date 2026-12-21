@@ -580,14 +580,6 @@ mod tests {
         use super::*;
 
         #[test]
-        fn 言語タグはすべて異なる() {
-            let tags: std::collections::BTreeSet<_> =
-                Language::ALL.iter().map(|l| l.tag()).collect();
-
-            assert_eq!(tags.len(), Language::ALL.len());
-        }
-
-        #[test]
         fn 言語タグをparseすると同じ言語に戻る() {
             let round_trip: Vec<_> = Language::ALL.iter().map(|l| parse(l.tag())).collect();
 

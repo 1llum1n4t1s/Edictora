@@ -81,7 +81,7 @@ jobs:
   release:
     needs: guard
     # ci.yml と同じ Windows イメージでビルドする。MSVC のリンカーはイメージ同梱の Visual Studio C++ ツールチェーンを使う。
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 60
     environment: release
     env:

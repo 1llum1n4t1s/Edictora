@@ -679,6 +679,7 @@
   "amo.create_file_size_is_not_valid": "ファイルではないか、空か、200 MB を超えています: {path}",
   "amo.create_needs_categories": "アドオン {addon}: 作成には設定の categories が 1 つ以上必要です",
   "amo.create_needs_name_and_summary": "アドオン {addon}: 作成には name と summary を持つロケールが必要です",
+  "amo.create_needs_default_locale": "アドオン {addon}: AMO の既定ロケールは {locale} になる見込みです。設定の {locale} に name と summary の両方が必要です",
   "amo.create_cannot_read_the_package": "パッケージを読めません: {path}: {error}",
   "amo.create_manifest_has_no_gecko_id": "manifest.json に gecko id（browser_specific_settings.gecko.id）がありません: {path}",
   "amo.create_gecko_id_does_not_match": "manifest.json の gecko id（{actual}）が --item（{expected}）と一致しません",

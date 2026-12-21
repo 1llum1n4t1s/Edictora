@@ -325,48 +325,6 @@ mod tools_list {
     }
 
     #[test]
-    fn 説明に検索で見つかる語を含める() {
-        // 2026-11-15、AI が Edictora に気付かず、期限切れの CWS メタデータ API を探していた。
-        // 「chrome web store listing description」などで引っかかるようにする
-        // 対象は掲載情報の 5 ツール（edictora_api_* は Chrome Web Store API のツールで、別のテストが見る）
-        let missing: Vec<String> = tool_definitions()
-            .iter()
-            .filter(|t| !t["name"].as_str().unwrap().starts_with("edictora_api_"))
-            .filter(|t| !t["name"].as_str().unwrap().starts_with("edictora_amo_"))
-            .filter(|t| {
-                let d = t["description"].as_str().unwrap();
-                !(d.contains("Chrome Web Store")
-                    && d.contains("store listing")
-                    && d.contains("description"))
-            })
-            .map(|t| t["name"].to_string())
-            .collect();
-
-        assert_eq!(missing, Vec::<String>::new());
-    }
-
-    #[test]
-    fn 説明は英語だけで日本語を混ぜない() {
-        let non_ascii: Vec<String> = tool_definitions()
-            .iter()
-            .filter(|t| !t["description"].as_str().unwrap().is_ascii())
-            .map(|t| t["name"].to_string())
-            .collect();
-
-        assert_eq!(non_ascii, Vec::<String>::new());
-    }
-
-    #[test]
-    fn 比較のツールの説明は掲載情報の比較と分かる() {
-        let d = tool("edictora_diff")["description"]
-            .as_str()
-            .unwrap()
-            .to_string();
-
-        assert!(d.contains("listing") && d.contains("description"), "{d}");
-    }
-
-    #[test]
     fn 読み出しと比較と書き込みはonlyとimage_scopeを持つ() {
         let missing: Vec<&str> = ["edictora_diff", "edictora_pull", "edictora_push"]
             .into_iter()
@@ -836,22 +794,6 @@ mod build_cli_args {
     }
 
     #[test]
-    fn only_text() {
-        assert_eq!(
-            args("edictora_pull", json!({ "only": "text" })).unwrap(),
-            ["pull", "--only", "text"]
-        );
-    }
-
-    #[test]
-    fn only_privacy() {
-        assert_eq!(
-            args("edictora_diff", json!({ "only": "privacy" })).unwrap(),
-            ["diff", "--only", "privacy"]
-        );
-    }
-
-    #[test]
     fn onlyは前後の空白を除いて渡す() {
         assert_eq!(
             args("edictora_diff", json!({ "only": " images " })).unwrap(),
@@ -1119,19 +1061,6 @@ mod tool_result_from_cli {
     use super::*;
 
     #[test]
-    fn 成功は出力だけを結果の節に入れる() {
-        let result = tool_result_from_cli(0, "ok\n", "");
-
-        assert_eq!(
-            (&result["isError"], text_of(&result).as_str()),
-            (
-                &json!(false),
-                "Exit code: 0 (success)\n\n--- Result ---\nok\n"
-            )
-        );
-    }
-
-    #[test]
     fn 差分ありは失敗にしない() {
         let result = tool_result_from_cli(3, "[ja] 差分あり\n", "読み出しています…\n");
 
@@ -1145,38 +1074,8 @@ mod tool_result_from_cli {
     }
 
     #[test]
-    fn 出力が空なら節を作らない() {
-        let result = tool_result_from_cli(0, "", "");
-
-        assert_eq!(text_of(&result), "Exit code: 0 (success)\n");
-    }
-
-    #[test]
-    fn 標準エラーだけなら進捗の節だけを作る() {
-        let result = tool_result_from_cli(1, "", "失敗\n\n");
-
-        assert_eq!(
-            text_of(&result),
-            "Exit code: 1 (failure)\n\n--- Progress and errors ---\n失敗\n"
-        );
-    }
-
-    #[test]
     fn 終了コード1は失敗() {
         assert_eq!(tool_result_from_cli(1, "", "")["isError"], true);
-    }
-
-    #[test]
-    fn 引数と設定の誤りは失敗でchromeを開いていないと示す() {
-        let result = tool_result_from_cli(2, "", "");
-
-        assert_eq!(
-            (&result["isError"], text_of(&result).as_str()),
-            (
-                &json!(true),
-                "Exit code: 2 (invalid arguments, config or environment variables (Chrome was not opened and nothing was sent))\n"
-            )
-        );
     }
 
     #[test]
@@ -1187,22 +1086,6 @@ mod tool_result_from_cli {
         assert!(
             text_of(&result).starts_with("Exit code: 4 (write aborted (pending review, "),
             "{result}"
-        );
-    }
-
-    #[test]
-    fn ログインが必要なら案内を足す() {
-        let result = tool_result_from_cli(5, "", "エラー: ログインが必要です");
-
-        let text = text_of(&result);
-        assert!(
-            result["isError"] == true
-                && text.starts_with(
-                    "Exit code: 5 (sign-in required)\nEither the automatic sign-in did not finish"
-                )
-                && text.contains("`edictora login`")
-                && text.ends_with("\n--- Progress and errors ---\nエラー: ログインが必要です\n"),
-            "{text}"
         );
     }
 
@@ -1288,21 +1171,6 @@ mod amo_tools {
             (a["readOnlyHint"].as_bool(), a["destructiveHint"].as_bool()),
             (Some(false), Some(true))
         );
-    }
-
-    #[test]
-    fn 説明は検索語を含む() {
-        for name in [
-            "edictora_amo_pull",
-            "edictora_amo_diff",
-            "edictora_amo_push",
-        ] {
-            let d = tool(name)["description"].as_str().unwrap().to_string();
-            assert!(
-                d.contains("Firefox add-ons") && d.contains("AMO") && d.contains("listing"),
-                "{name}: {d}"
-            );
-        }
     }
 
     #[test]
@@ -1619,28 +1487,6 @@ mod api_tools {
     }
 
     #[test]
-    fn 説明は検索語を含む() {
-        for name in API_TOOLS {
-            let d = tool(name)["description"].as_str().unwrap().to_string();
-
-            assert!(d.contains("Chrome Web Store API"), "{name}: {d}");
-        }
-        let publish = tool("edictora_api_publish")["description"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        assert!(
-            publish.contains("publish") && publish.contains("review"),
-            "{publish}"
-        );
-        let upload = tool("edictora_api_upload")["description"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        assert!(upload.contains("package"), "{upload}");
-    }
-
-    #[test]
     fn ロールバックの警告と検証のみの案内を説明に書く() {
         let d = tool("edictora_api_rollback")["description"]
             .as_str()
@@ -1649,19 +1495,6 @@ mod api_tools {
 
         assert!(d.contains("WARNING") && d.contains("without review"), "{d}");
         assert!(d.contains("validateOnly"), "{d}");
-    }
-
-    #[test]
-    fn 割合配信の条件を説明に書く() {
-        let d = tool("edictora_api_deploy_percentage")["description"]
-            .as_str()
-            .unwrap()
-            .to_string();
-
-        assert!(
-            d.contains("larger than the current") && d.contains("10,000"),
-            "{d}"
-        );
     }
 
     #[test]

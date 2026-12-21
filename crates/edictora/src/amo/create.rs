@@ -24,6 +24,7 @@ use crate::package::read_manifest;
 use crate::util::escape_data_string;
 use crate::{tr, trs};
 
+use super::compare::normalize_text;
 use super::expected::ExpectedAddon;
 use super::patch;
 use super::services::{Progress, Upload, Writer, build_upload, http_failure};
@@ -32,6 +33,75 @@ use super::services::{Progress, Upload, Writer, build_upload, http_failure};
 pub const MAX_UPLOAD_BYTES: u64 = 200_000_000;
 /// 検証の失敗で表示するエラーの件数
 const MAX_VALIDATION_ERRORS: usize = 5;
+
+// ───────── AMO が新しいアドオンに付ける既定ロケール ─────────
+//
+// addons-server は manifest の `default_locale` を `find_language`（`src/olympia/amo/utils.py`）で解決し、
+// 本番で有効な言語ならそれを、解決できない・有効でない・manifest に無いときは要求の言語（このツールは `lang` を
+// 送らないので `en-US`）を既定ロケールにする（`src/olympia/addons/models.py` の `initialize_addon_from_upload`）。
+// 表は 2026-12-21 に原文で確認した。
+
+/// AMO の本番の言語（`src/olympia/core/languages.py` の `PROD_LANGUAGES`。コミット 1761cf0e42e0）
+const PROD_LANGUAGES: [&str; 44] = [
+    "cs", "de", "dsb", "el", "en-CA", "en-GB", "en-US", "es-AR", "es-CL", "es-ES", "es-MX", "fa",
+    "fi", "fr", "fur", "fy-NL", "he", "hr", "hsb", "hu", "ia", "it", "ja", "ka", "kab", "ko",
+    "nb-NO", "nl", "nn-NO", "pl", "pt-BR", "pt-PT", "ro", "ru", "sk", "sl", "sq", "sr", "sv-SE",
+    "tr", "uk", "vi", "zh-CN", "zh-TW",
+];
+/// 短い言語コードの読み替え（`src/olympia/lib/settings_base.py` の `SHORTER_LANGUAGES`）
+const SHORTER_LANGUAGES: [(&str, &str); 6] = [
+    ("en", "en-US"),
+    ("es", "es-ES"),
+    ("ga", "ga-IE"),
+    ("pt", "pt-PT"),
+    ("sv", "sv-SE"),
+    ("zh", "zh-CN"),
+];
+/// manifest から決まらないときの既定ロケール
+const FALLBACK_LOCALE: &str = "en-US";
+
+/// manifest のロケールを AMO の表記にする（短いコードの読み替え、`en_us` → `en-US`）
+fn amo_locale_code(code: &str) -> String {
+    if let Some((_, long)) = SHORTER_LANGUAGES.iter().find(|(short, _)| *short == code) {
+        return (*long).to_string();
+    }
+    match code.split_once(['_', '-']) {
+        Some((language, region)) => format!(
+            "{}-{}",
+            language.to_ascii_lowercase(),
+            region.to_ascii_uppercase()
+        ),
+        None => code.to_ascii_lowercase(),
+    }
+}
+
+/// 作成されるアドオンの既定ロケールの候補。先頭が表から予想した値。表が AMO の実際とずれても誤って
+/// 拒否しないように、表記をそろえただけの manifest のロケールも候補にする
+fn default_locale_candidates(manifest_locale: Option<&str>) -> Vec<String> {
+    let declared = manifest_locale.map(amo_locale_code);
+    let predicted = declared
+        .as_deref()
+        .filter(|code| PROD_LANGUAGES.contains(code))
+        .unwrap_or(FALLBACK_LOCALE)
+        .to_string();
+    std::iter::once(predicted).chain(declared).collect()
+}
+
+/// 作成後の `push` が既定ロケールに求める欄（`services` の `check_default_locale` と同じ `name`・`summary`）が
+/// 設定にそろっているか
+fn has_name_and_summary(expected: &ExpectedAddon, code: &str) -> bool {
+    expected
+        .locales
+        .iter()
+        .find(|l| l.code.eq_ignore_ascii_case(code))
+        .is_some_and(|l| {
+            [&l.name, &l.summary].into_iter().all(|value| {
+                value
+                    .as_deref()
+                    .is_some_and(|v| !normalize_text(v).is_empty())
+            })
+        })
+}
 
 /// 送る前に確かめ終えた作成の内容
 pub struct CreatePlan {
@@ -235,6 +305,18 @@ pub fn prepare(
             )));
         }
         Some(_) => {}
+    }
+    // 無いまま作成すると、取り消せない作成の後の `push` が止まる（終了コード 6）
+    let default_locales = default_locale_candidates(manifest.default_locale.as_deref());
+    if !default_locales
+        .iter()
+        .any(|code| has_name_and_summary(expected, code))
+    {
+        return Err(Error::Config(tr!(
+            "amo.create_needs_default_locale",
+            addon = guid,
+            locale = default_locales[0]
+        )));
     }
     let version = manifest
         .version

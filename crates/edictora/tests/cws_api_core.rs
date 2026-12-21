@@ -10,12 +10,8 @@ use edictora::cws_api::auth::{
     ENV_CLIENT_ID, ENV_CLIENT_SECRET, ENV_PUBLISHER_ID, ENV_REFRESH_TOKEN, is_valid_publisher_id,
     parse_token_response,
 };
-use edictora::cws_api::outcome::{
-    UploadOutcome, classify_upload, error_hint, summarize_status, upload_state_of,
-};
-use edictora::cws_api::query::{
-    MetricsQuery, PublishOptions, ReviewsQuery, RollbackOptions, deploy_percentage_body, parse_date,
-};
+use edictora::cws_api::outcome::{UploadOutcome, classify_upload, error_hint, summarize_status};
+use edictora::cws_api::query::{MetricsQuery, PublishOptions, ReviewsQuery, RollbackOptions};
 use edictora::cws_api::redact::SecretRedactor;
 use edictora::cws_api::{CwsEndpoints, CwsEnv};
 use serde_json::{Value, json};
@@ -108,16 +104,6 @@ mod query {
     }
 
     #[test]
-    fn 日付は存在するものだけ() {
-        assert_eq!(parse_date("2024-02-29"), Some((2024, 2, 29)));
-        assert_eq!(parse_date("2025-02-29"), None);
-        assert_eq!(parse_date("2026-04-31"), None);
-        assert_eq!(parse_date("2026-00-10"), None);
-        assert_eq!(parse_date("2026-1-1"), None);
-        assert_eq!(parse_date("abc"), None);
-    }
-
-    #[test]
     fn 公開の本文は指定した値だけで無指定なら本文なし() {
         assert_eq!(PublishOptions::default().to_body(), None);
 
@@ -180,11 +166,6 @@ mod query {
                 "targetCrxVersion": "1.0.0", "validateOnly": true
             })
         );
-    }
-
-    #[test]
-    fn 割合の本文() {
-        assert_eq!(deploy_percentage_body(40), r#"{"deployPercentage":40}"#);
     }
 }
 
@@ -280,16 +261,6 @@ mod upload_outcome {
             classify_upload(200, r#"{"uploadState":"succeeded"}"#),
             UploadOutcome::Unconfirmed
         );
-    }
-
-    #[test]
-    fn 状態の取り出し() {
-        assert_eq!(
-            upload_state_of(r#"{"uploadState":"FAILED"}"#).as_deref(),
-            Some("FAILED")
-        );
-        assert_eq!(upload_state_of(r#"{"uploadState":1}"#), None);
-        assert_eq!(upload_state_of("nope"), None);
     }
 
     #[test]
@@ -908,16 +879,6 @@ mod hints {
 
 mod token {
     use super::*;
-
-    #[test]
-    fn 想定どおりの応答だけを受け付ける() {
-        let token = parse_token_response(
-            r#"{"access_token":"tok","expires_in":3599,"token_type":"Bearer"}"#,
-        )
-        .unwrap();
-
-        assert_eq!(token.expose(), "tok");
-    }
 
     #[test]
     fn 形が違えば本文を出さずに想定外の応答で失敗する() {

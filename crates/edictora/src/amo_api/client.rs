@@ -19,8 +19,9 @@ use crate::error::{Error, Result};
 use crate::net::winhttp::{self, HttpError, HttpMethod, HttpRequest, HttpTarget, ResponseSink};
 use crate::{tr, trs};
 
-use super::auth::AmoCredentials;
+use super::auth::{AmoCredentials, AmoJwt};
 use super::endpoints::AmoEndpoints;
+use super::jwt::JWT_UPLOAD_LIFETIME_SECONDS;
 
 /// 画像 1 枚の最大サイズ（原本）
 pub const MAX_IMAGE_BYTES: usize = crate::images::fetch::MAX_IMAGE_BYTES;
@@ -52,8 +53,7 @@ impl<'a> AmoClient<'a> {
     }
 
     /// 要求ごとのヘッダー（JWT は毎回作り直す）。本文があれば `Content-Type` を付ける
-    fn headers(&self, content_type: Option<&str>) -> Result<Vec<String>> {
-        let jwt = self.credentials.new_jwt()?;
+    fn headers(&self, jwt: AmoJwt, content_type: Option<&str>) -> Vec<String> {
         let mut headers = vec![
             jwt.authorization_header(),
             "Accept: application/json".into(),
@@ -61,7 +61,7 @@ impl<'a> AmoClient<'a> {
         if let Some(content_type) = content_type {
             headers.push(format!("Content-Type: {content_type}"));
         }
-        Ok(headers)
+        headers
     }
 
     /// 中断の合図（送った後の中断を見分ける・待つ間に抜ける）
@@ -82,7 +82,7 @@ impl<'a> AmoClient<'a> {
             method: HttpMethod::Get,
             target,
             body: Vec::new(),
-            headers: self.headers(None)?,
+            headers: self.headers(self.credentials.new_jwt()?, None),
             timeout,
             total_timeout: timeout,
             service: trs!("api.service_amo_api"),
@@ -101,10 +101,12 @@ impl<'a> AmoClient<'a> {
         content_type: Option<&str>,
     ) -> Result<ApiResponse> {
         let total = self.endpoints.timeout();
-        self.write_within(method, target, body, content_type, total)
+        let jwt = self.credentials.new_jwt()?;
+        self.write_within(method, target, body, content_type, total, jwt)
     }
 
-    /// パッケージ・ソースのアップロード。全体の期限が長いほかは [`AmoClient::send_write`] と同じ
+    /// パッケージ・ソースのアップロード。全体の期限と JWT の有効期間が長いほかは
+    /// [`AmoClient::send_write`] と同じ
     pub fn send_upload(
         &self,
         method: HttpMethod,
@@ -113,7 +115,10 @@ impl<'a> AmoClient<'a> {
         content_type: &str,
     ) -> Result<ApiResponse> {
         let total = self.endpoints.upload_timeout();
-        self.write_within(method, target, body, Some(content_type), total)
+        let jwt = self
+            .credentials
+            .new_jwt_lasting(JWT_UPLOAD_LIFETIME_SECONDS)?;
+        self.write_within(method, target, body, Some(content_type), total, jwt)
     }
 
     fn write_within(
@@ -123,12 +128,13 @@ impl<'a> AmoClient<'a> {
         body: Vec<u8>,
         content_type: Option<&str>,
         total_timeout: Duration,
+        jwt: AmoJwt,
     ) -> Result<ApiResponse> {
         let request = HttpRequest {
             method,
             target,
             body,
-            headers: self.headers(content_type)?,
+            headers: self.headers(jwt, content_type),
             timeout: self.endpoints.timeout(),
             total_timeout,
             service: trs!("api.service_amo_api"),

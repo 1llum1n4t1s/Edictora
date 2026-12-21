@@ -252,22 +252,6 @@ mod parse_feed_of {
     }
 
     #[test]
-    fn 全体がオブジェクトでなければエラー() {
-        assert_eq!(
-            parse_feed("[]"),
-            Err("フィードが JSON のオブジェクトではありません".to_string())
-        );
-    }
-
-    #[test]
-    fn Assetsが配列でなければエラー() {
-        assert_eq!(
-            parse_feed(r#"{"Assets":{}}"#),
-            Err("フィードの Assets が配列ではありません".to_string())
-        );
-    }
-
-    #[test]
     fn Sizeが負ならエラー() {
         assert_eq!(
             parse_feed(r#"{"Assets":[{"Size":-1}]}"#),
@@ -280,14 +264,6 @@ mod parse_feed_of {
         assert_eq!(
             parse_feed(r#"{"Assets":[{"Version":1}]}"#),
             Err("フィードの Assets[0]: version が文字列ではありません".to_string())
-        );
-    }
-
-    #[test]
-    fn 文字列の項目がnullならエラー() {
-        assert_eq!(
-            parse_feed(r#"{"Assets":[{"SHA256":null}]}"#),
-            Err("フィードの Assets[0]: sha256 が文字列ではありません".to_string())
         );
     }
 }

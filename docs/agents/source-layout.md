@@ -23,7 +23,7 @@ crates/edictora/
 │  ├─ amo/            … Firefox アドオンの掲載情報の手順: snapshot.rs（API 応答の解釈）/ expected.rs（設定から期待値）/ compare.rs / plain_body.rs（Markdown の欄の平文との変換）/ gate.rs（書き込み可否）/ patch.rs（PATCH・作成の本文）/ screenshots.rs（作成・削除の計画）/ services.rs（pull・diff・push）/ create.rs（新規作成 `amo create`）
 │  ├─ package/        … パッケージ（ZIP・XPI）の読み取り: zip.rs（1 エントリの取り出し。無圧縮と DEFLATE だけ）/ manifest.rs（manifest.json・gecko id・`__MSG_` の名前の解決）
 │  ├─ update/         … 自動更新: locate.rs / manifest.rs（sq.version）/ feed.rs / version.rs（SemVer）/ source.rs（配信元）
-│  │                    download.rs（ダウンロードと検証）/ hash.rs（CNG）/ lock.rs / apply.rs（Update.exe の起動）
+│  │                    download.rs（ダウンロードと検証）/ hash.rs（SHA-1・SHA-256）/ lock.rs / apply.rs（Update.exe の起動）
 │  ├─ install/        … Velopack のフック（hooks.rs）と HKCU の Run・PATH（registry.rs）/ Claude Code・Codex への MCP 自動登録・解除（connect.rs・toolport.rs）
 │  ├─ updater_main.rs … 更新用 exe（edictora-updater.exe、windows_subsystem = "windows"）の入口
 │  ├─ services.rs     … pull・diff・push・submit・create の手順と中止判断
@@ -32,6 +32,7 @@ crates/edictora/
 │  ├─ i18n.rs         … 利用者向け出力の表示言語（9 言語）と辞書の引き方（`tr!` / `trs!`、辞書は `locales/<タグ>.json`）
 │  ├─ logging.rs      … %LOCALAPPDATA%\Edictora.Data\logs。publisherId を伏せる
 │  ├─ redirect.rs     … MSIX 内からの起動時の保存先リダイレクトの検出・警告・専用領域の候補探し
+│  ├─ cng.rs          … Windows の CNG（bcrypt.dll）の FFI（ハッシュ・HMAC・乱数。クレート内だけ。update/hash.rs と amo_api/jwt.rs が使う）
 │  ├─ app_paths.rs / error.rs / cancel.rs（Ctrl+C）/ util.rs
 └─ tests/             … 結合テスト（ブラウザ不要。CDP は 127.0.0.1 の偽サーバー）とフィクスチャ
 page-scripts/         … ページ内で評価する TypeScript（src/edictora.ts）→ Bun で dist/edictora.js を生成してコミット

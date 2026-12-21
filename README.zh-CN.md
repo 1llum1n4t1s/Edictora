@@ -380,7 +380,7 @@ args = ["mcp"]
 - `pull` 和 `diff` 只显示。`diff` 有差异时退出代码为 3，有无法比较的字段（例如以其他尺寸提供的图标）时为 1。
 - `push` 必须恰好指定 1 个 `--item` 并加上 `--yes`，总是先读取并比较，且只写入状态为已公开、待审核或未完成且未被停用的扩展程序（否则退出代码 4）。顺序：各字段 → 隐私政策 → 屏幕截图（创建 → 排序 → 删除多余的）→ 图标，写入后重新读取确认。**写入 AMO 可能不经审核而立即公开。**
 - 退出代码 6（结果未知或仅部分生效）时，请先用 `edictora amo diff` 确认再重试。写入不会自动重试。
-- `amo create --item <guid> --package <文件> --license <slug> [--source <压缩包>] --yes` 会新建上架（listed）的附加组件（同时把首个版本提交审核），然后像 `push` 一样写入商品详情。`addon` 为该 GUID 的配置项需要 `categories` 以及带 `name` 和 `summary` 的语言；软件包的 `manifest.json` 中的 `browser_specific_settings.gecko.id` 必须相同。打包或压缩混淆过的代码 AMO 要求提供源代码，用 `--source`（`.zip`、`.tar.gz`、`.tgz`、`.tar.bz2`）附加。GUID 已存在时以退出代码 4 停止；退出代码为 6 时请先用 `edictora amo pull` 确认。
+- `amo create --item <guid> --package <文件> --license <slug> [--source <压缩包>] --yes` 会新建上架（listed）的附加组件（同时把首个版本提交审核），然后像 `push` 一样写入商品详情。`addon` 为该 GUID 的配置项需要 `categories`，以及 AMO 将用作默认语言的那种语言（`manifest.json` 的 `default_locale`；未指定或 AMO 不提供该语言时为 `en-US`）的 `name` 和 `summary`（两者都要有）；软件包的 `manifest.json` 中的 `browser_specific_settings.gecko.id` 必须相同。打包或压缩混淆过的代码 AMO 要求提供源代码，用 `--source`（`.zip`、`.tar.gz`、`.tgz`、`.tar.bz2`）附加。GUID 已存在时以退出代码 4 停止；退出代码为 6 时请先用 `edictora amo pull` 确认。
 - 尚未在真实的 AMO API 上验证（例如删除预览图、图片主机、图标缩放，以及整个 `amo create`）。
 
 ## 保护措施

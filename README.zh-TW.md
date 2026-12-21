@@ -380,7 +380,7 @@ args = ["mcp"]
 - `pull` 與 `diff` 只顯示。`diff` 有差異時結束代碼為 3，有無法比較的欄位（例如以其他尺寸提供的圖示）時為 1。
 - `push` 必須恰好指定 1 個 `--item` 並加上 `--yes`，一律先讀取並比較，且只寫入狀態為已公開、待審查或未完成且未被停用的擴充功能（否則結束代碼 4）。順序：各欄位 → 隱私權政策 → 螢幕截圖（建立 → 排序 → 刪除多餘的）→ 圖示，寫入後重新讀取確認。**寫入 AMO 可能不經審核而立即公開。**
 - 結束代碼 6（結果不明或僅部分生效）時，請先以 `edictora amo diff` 確認再重試。寫入不會自動重試。
-- `amo create --item <guid> --package <檔案> --license <slug> [--source <壓縮檔>] --yes` 會建立上架（listed）的新附加元件（同時將第一個版本送審），再像 `push` 一樣寫入商店資訊。`addon` 為該 GUID 的設定項目需要 `categories` 以及有 `name` 與 `summary` 的語言；套件的 `manifest.json` 中的 `browser_specific_settings.gecko.id` 必須相同。打包或壓縮混淆過的程式碼 AMO 要求提供原始碼，以 `--source`（`.zip`、`.tar.gz`、`.tgz`、`.tar.bz2`）附加。GUID 已存在時以結束代碼 4 停止；結束代碼為 6 時請先以 `edictora amo pull` 確認。
+- `amo create --item <guid> --package <檔案> --license <slug> [--source <壓縮檔>] --yes` 會建立上架（listed）的新附加元件（同時將第一個版本送審），再像 `push` 一樣寫入商店資訊。`addon` 為該 GUID 的設定項目需要 `categories`，以及 AMO 將用作預設語言的那種語言（`manifest.json` 的 `default_locale`；未指定或 AMO 不提供該語言時為 `en-US`）的 `name` 與 `summary`（兩者都要有）；套件的 `manifest.json` 中的 `browser_specific_settings.gecko.id` 必須相同。打包或壓縮混淆過的程式碼 AMO 要求提供原始碼，以 `--source`（`.zip`、`.tar.gz`、`.tgz`、`.tar.bz2`）附加。GUID 已存在時以結束代碼 4 停止；結束代碼為 6 時請先以 `edictora amo pull` 確認。
 - 尚未在真實的 AMO API 上驗證（例如刪除預覽圖、圖片主機、圖示縮放，以及整個 `amo create`）。
 
 ## 防護機制

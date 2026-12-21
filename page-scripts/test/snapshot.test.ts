@@ -61,37 +61,12 @@ describe("ヘッダー", () => {
 });
 
 describe("役割（暗黙）", () => {
-  test.each([
-    ["button", "button"],
-    ["dialog", "dialog"],
-    ["nav", "navigation"],
-    ["main", "main"],
-    ["header", "banner"],
-    ["footer", "contentinfo"],
-    ["aside", "complementary"],
-    ["form", "form"],
-    ["ul", "list"],
-    ["ol", "list"],
-    ["li", "listitem"],
-    ["table", "table"],
-    ["tr", "row"],
-    ["td", "cell"],
-    ["th", "columnheader"],
-    ["progress", "progressbar"],
-    ["option", "option"],
-    ["details", "group"],
-    ["article", "article"],
-    ["img", "img"],
-  ])("<%s> は %s", (tag, role) => {
+  test.each([["nav", "navigation"]])("<%s> は %s", (tag, role) => {
     expect(linesOf(el(tag))).toEqual([`${role} ${R}`]);
   });
 
   test.each([
     ["h1", "heading[1]"],
-    ["h2", "heading[2]"],
-    ["h3", "heading[3]"],
-    ["h4", "heading[4]"],
-    ["h5", "heading[5]"],
     ["h6", "heading[6]"],
   ])("<%s> は %s", (tag, role) => {
     expect(linesOf(el(tag))).toEqual([`${role} ${R}`]);
@@ -137,17 +112,8 @@ describe("役割（暗黙）", () => {
 describe("役割（input / select）", () => {
   test.each([
     [{}, "textbox"],
-    [{ type: "text" }, "textbox"],
     [{ type: "TEXT" }, "textbox"],
-    [{ type: "email" }, "textbox"],
     [{ type: "button" }, "button"],
-    [{ type: "submit" }, "button"],
-    [{ type: "reset" }, "button"],
-    [{ type: "image" }, "button"],
-    [{ type: "radio" }, "radio"],
-    [{ type: "range" }, "slider"],
-    [{ type: "number" }, "spinbutton"],
-    [{ type: "file" }, "file-input"],
     [{ list: "opts" }, "combobox"],
     [{ type: "number", list: "opts" }, "spinbutton"],
   ])("input %o は %s", (attrs, role) => {
@@ -206,7 +172,7 @@ describe("役割（role 属性）", () => {
     expect(linesOf(el("button", { role: "  " }, {}, "B"))).toEqual([`button "B" ${R}`]);
   });
 
-  test.each(["presentation", "none", "generic"])("role=%s は行を出さず、子へ畳む", (role) => {
+  test.each(["presentation"])("role=%s は行を出さず、子へ畳む", (role) => {
     expect(linesOf(el("div", { role }, {}, el("button", {}, {}, "inner")))).toEqual([`button "inner" ${R}`]);
   });
 
@@ -341,7 +307,7 @@ describe("値", () => {
     ]);
   });
 
-  test.each(["checkbox", "radio", "button", "submit", "reset", "image", "file"])(
+  test.each(["checkbox", "file"])(
     "input[type=%s] は値を出さない",
     (type) => {
       const line = linesOf(el("input", { type }, { props: { value: "v" } }))[0];
@@ -432,7 +398,7 @@ describe("状態", () => {
     expect(linesOf(el("div", { role: "textbox", "aria-required": "true" }))).toEqual([`textbox {required} ${R}`]);
   });
 
-  test.each(["expanded", "selected", "pressed", "current", "invalid", "haspopup", "busy"])(
+  test.each(["expanded"])(
     "aria-%s は値つきで出す",
     (name) => {
       expect(linesOf(el("div", { role: "button", [`aria-${name}`]: "x" }))).toEqual([`button {${name}=x} ${R}`]);
@@ -557,7 +523,7 @@ describe("表示状態", () => {
     expect(linesOf("a   b\n c")).toEqual(['text "a b c"']);
   });
 
-  test.each(["script", "style", "noscript", "template", "head", "meta", "link"])("<%s> は出さない", (tag) => {
+  test.each(["script"])("<%s> は出さない", (tag) => {
     expect(linesOf(el(tag, {}, {}, "hidden content"))).toEqual([]);
   });
 

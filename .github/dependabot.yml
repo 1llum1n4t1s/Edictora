@@ -1,5 +1,5 @@
 # 更新方針: 毎週月曜09:00（日本時間）、minor/patchを集約、majorは個別PR。
-# 対象: GitHub Actions / Rust (Cargo ワークスペース) / page-scripts (Bun)。
+# 対象: GitHub Actions / Rust (Cargo ワークスペースと rust-toolchain.toml) / page-scripts (Bun)。
 version: 2
 updates:
 - package-ecosystem: github-actions
@@ -39,6 +39,16 @@ updates:
     prefix: deps
   allow:
   - dependency-type: all
+# Rust の toolchain: rust-toolchain.toml の channel を更新する（依存は 1 つなので集約しない）。
+- package-ecosystem: rust-toolchain
+  directory: /
+  schedule:
+    interval: weekly
+    day: monday
+    time: '09:00'
+    timezone: Asia/Tokyo
+  commit-message:
+    prefix: deps
 # page-scripts: package.json と bun.lock を見る (devDependencies の TypeScript など)。
 - package-ecosystem: bun
   directory: /page-scripts

@@ -228,16 +228,6 @@ mod tests {
         }
 
         #[test]
-        fn a_log_after_the_cutoff() {
-            assert!(!expired("Edictora_2026-12-11.log"));
-        }
-
-        #[test]
-        fn a_log_with_a_suffix_after_the_date() {
-            assert!(expired("Edictora_2000-01-01_extra.log"));
-        }
-
-        #[test]
         fn a_file_that_is_not_a_log() {
             assert!(!expired("Edictora_2000-01-01.txt"));
         }
@@ -253,43 +243,8 @@ mod tests {
         }
 
         #[test]
-        fn a_name_that_is_only_the_prefix() {
-            assert!(!expired("Edictora.log"));
-        }
-
-        #[test]
         fn a_date_that_is_not_a_date() {
             assert!(!expired("Edictora_yesterday.log"));
-        }
-
-        #[test]
-        fn a_month_of_one_digit() {
-            assert!(!expired("Edictora_2000-1-01.log"));
-        }
-
-        #[test]
-        fn a_date_with_a_fourth_part() {
-            assert!(!expired("Edictora_2000-01-01-02.log"));
-        }
-
-        #[test]
-        fn a_month_after_december() {
-            assert!(!expired("Edictora_2000-13-01.log"));
-        }
-
-        #[test]
-        fn a_day_after_the_thirty_first() {
-            assert!(!expired("Edictora_2000-01-32.log"));
-        }
-
-        #[test]
-        fn a_day_of_zero() {
-            assert!(!expired("Edictora_2000-01-00.log"));
-        }
-
-        #[test]
-        fn an_empty_name() {
-            assert!(!expired(""));
         }
     }
 

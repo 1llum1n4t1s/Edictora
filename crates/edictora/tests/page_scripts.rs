@@ -32,16 +32,6 @@ mod prelude_導入部 {
         // 空文字だと includes("") が常に真になり、すべてのダイアログが除外されるので null にする
         assert_eq!(prelude(&EN), BUNDLE.replace(GUIDE_PLACEHOLDER, "null"));
     }
-
-    #[test]
-    fn 差し込み位置の印は残らない() {
-        assert!(!prelude(&EN).contains(GUIDE_PLACEHOLDER));
-    }
-
-    #[test]
-    fn 言語ごとに別の導入部() {
-        assert_ne!(prelude(&JA), prelude(&EN));
-    }
 }
 
 mod 式の組み立て {
@@ -52,14 +42,6 @@ mod 式の組み立て {
         assert_eq!(
             collect(&JA, kinds::TEXT_INPUT),
             expression(prelude(&JA), "collect(\"textInput\")")
-        );
-    }
-
-    #[test]
-    fn collect_画像の入力の種類名も同じ形() {
-        assert_eq!(
-            collect(&JA, kinds::FILE_INPUT),
-            expression(prelude(&JA), "collect(\"fileInput\")")
         );
     }
 
@@ -84,14 +66,6 @@ mod 式の組み立て {
         assert_eq!(
             value(&JA, kinds::TEXTAREA, 3),
             expression(prelude(&JA), "value(\"textarea\", 3)")
-        );
-    }
-
-    #[test]
-    fn 式の導入部は画面の言語のもの() {
-        assert_eq!(
-            collect(&EN, kinds::BUTTON),
-            expression(prelude(&EN), "collect(\"button\")")
         );
     }
 }

@@ -380,7 +380,7 @@ MCP 게이트웨이(Toolport 등)를 사용한다면, 게이트웨이에도 같�
 - `pull`과 `diff`는 표시만 합니다. `diff`는 차이가 있으면 종료 코드 3, 비교할 수 없는 항목(다른 크기로 제공된 아이콘 등)이 있으면 1입니다.
 - `push`는 `--item`을 정확히 1개와 `--yes`가 필요하며, 항상 먼저 읽고 비교한 뒤 상태가 공개, 심사 대기 또는 미완성이고 비활성화되지 않은 확장 프로그램에만 씁니다(그 외는 종료 코드 4). 순서는 각 항목 → 개인정보처리방침 → 스크린샷(생성 → 순서 변경 → 불필요한 것 삭제) → 아이콘이며, 쓴 뒤에 다시 읽어 확인합니다. **AMO에 쓰면 심사 없이 즉시 공개될 수 있습니다.**
 - 종료 코드 6(결과 불명 또는 일부만 반영)이면 다시 실행하기 전에 `edictora amo diff`로 확인하세요. 쓰기는 자동으로 재시도하지 않습니다.
-- `amo create --item <guid> --package <파일> --license <slug> [--source <아카이브>] --yes`는 새 부가 기능을 게재(listed)로 만들고(첫 버전이 심사에 제출됩니다) 이어서 `push`와 같은 등록 정보를 씁니다. `addon`이 해당 GUID인 설정 항목에 `categories`와 `name`·`summary`가 있는 언어가 필요하며, 패키지의 `manifest.json`에 있는 `browser_specific_settings.gecko.id`가 같아야 합니다. 번들했거나 minify한 코드에는 AMO가 소스를 요구하므로 `--source`(`.zip`, `.tar.gz`, `.tgz`, `.tar.bz2`)로 첨부합니다. 이미 있는 GUID는 종료 코드 4로 멈추며, 종료 코드 6이면 먼저 `edictora amo pull`로 확인하세요.
+- `amo create --item <guid> --package <파일> --license <slug> [--source <아카이브>] --yes`는 새 부가 기능을 게재(listed)로 만들고(첫 버전이 심사에 제출됩니다) 이어서 `push`와 같은 등록 정보를 씁니다. `addon`이 해당 GUID인 설정 항목에 `categories`와, AMO의 기본 언어가 될 언어(`manifest.json`의 `default_locale`, 지정이 없거나 AMO가 지원하지 않는 언어이면 `en-US`)의 `name`과 `summary`가 모두 필요하며, 패키지의 `manifest.json`에 있는 `browser_specific_settings.gecko.id`가 같아야 합니다. 번들했거나 minify한 코드에는 AMO가 소스를 요구하므로 `--source`(`.zip`, `.tar.gz`, `.tgz`, `.tar.bz2`)로 첨부합니다. 이미 있는 GUID는 종료 코드 4로 멈추며, 종료 코드 6이면 먼저 `edictora amo pull`로 확인하세요.
 - 실제 AMO API에서는 아직 확인하지 않았습니다(미리보기 삭제, 이미지 호스트, 아이콘 축소, `amo create` 전체 등).
 
 ## 안전장치

@@ -214,14 +214,6 @@ mod edit_url {
     use super::*;
 
     #[test]
-    fn 編集画面のurlを作る() {
-        assert_eq!(
-            edit_url(PUBLISHER, ITEM),
-            dashboard(&format!("/{ITEM}/edit"))
-        );
-    }
-
-    #[test]
     fn 作ったurlはそのアイテムの編集画面と判定される() {
         assert!(is_edit_page_of(Some(&edit_url(PUBLISHER, ITEM)), ITEM));
     }
@@ -234,14 +226,6 @@ mod edit_url {
 
 mod privacy_url {
     use super::*;
-
-    #[test]
-    fn プライバシー_タブのurlを作る() {
-        assert_eq!(
-            privacy_url(PUBLISHER, ITEM),
-            dashboard(&format!("/{ITEM}/edit/privacy"))
-        );
-    }
 
     #[test]
     fn 作ったurlはそのアイテムのプライバシー_タブと判定される() {

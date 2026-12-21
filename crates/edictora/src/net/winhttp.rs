@@ -403,11 +403,6 @@ mod sys {
         fn WinHttpCloseHandle(handle: HInternet) -> i32;
     }
 
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetLastError() -> u32;
-    }
-
     /// WinHTTP のハンドル（drop で閉じる）
     struct Handle(HInternet);
 
@@ -428,8 +423,8 @@ mod sys {
 
     /// 失敗した API 名と GetLastError を、利用者に分かる文にする（ヘッダーや本文は含めない）
     fn failure(service: &str, api: &str) -> String {
-        // SAFETY: 引数なしの読み取り
-        let code = unsafe { GetLastError() };
+        // Windows では GetLastError の値
+        let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
         let hint = match code {
             12002 => crate::trs!("net.the_request_timed_out"),
             12007 => crate::trs!("net.the_server_name_could_not_be_resolved"),

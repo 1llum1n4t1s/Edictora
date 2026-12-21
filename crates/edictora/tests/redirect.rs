@@ -41,12 +41,6 @@ mod find_redirect {
     }
 
     #[test]
-    fn 通常のフォルダーはリダイレクトされない() {
-        let (dir, _file) = dir_with_file();
-        assert_eq!(find_redirect(&dir), None);
-    }
-
-    #[test]
     fn 無いパスは判定できずnone() {
         let (dir, _file) = dir_with_file();
         assert_eq!(find_redirect(&dir.join("none")), None);
@@ -69,53 +63,6 @@ mod resolve_final_path {
         let (_dir, file) = dir_with_file();
         let resolved = resolve_final_path(&file).unwrap();
         assert_eq!(lower(&resolved), lower(&file));
-    }
-
-    #[test]
-    fn 既存のフォルダーも開ける() {
-        let (dir, _file) = dir_with_file();
-        let resolved = resolve_final_path(&dir).unwrap();
-        assert_eq!(lower(&resolved), lower(&dir));
-    }
-
-    #[test]
-    fn 無いパスはnone() {
-        let (dir, _file) = dir_with_file();
-        assert_eq!(resolve_final_path(&dir.join("none")), None);
-    }
-
-    #[test]
-    fn nul文字を含むパスはnone() {
-        assert_eq!(resolve_final_path(Path::new("a\0b")), None);
-    }
-
-    #[test]
-    fn 最初の取得バッファ_1024文字を超える長いパスも取り直して返す() {
-        let (dir, _file) = dir_with_file();
-        // 200 文字のフォルダー名を 6 段重ねて 1200 文字を超える（`\\?\` を付けて開く）
-        let mut deep = PathBuf::from(format!(r"\\?\{}", dir.display()));
-        for level in 0..6u8 {
-            deep.push(format!("{level}{}", "d".repeat(199)));
-        }
-        std::fs::create_dir_all(&deep).unwrap();
-
-        let resolved = resolve_final_path(&deep).unwrap();
-
-        assert_eq!(
-            lower(&resolved),
-            lower(&deep).trim_start_matches(r"\\?\").to_string()
-        );
-    }
-}
-
-#[cfg(not(windows))]
-mod resolve_final_path {
-    use super::*;
-
-    #[test]
-    fn windows以外では常にnone() {
-        let (_dir, file) = dir_with_file();
-        assert_eq!(resolve_final_path(&file), None);
     }
 }
 

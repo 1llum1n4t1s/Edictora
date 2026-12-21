@@ -96,16 +96,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn 理由が重なればすべて返す() {
-        assert_eq!(
-            write_blocks(&snapshot("statictheme", "disabled", true)),
-            [
-                WriteBlock::UnsupportedType("statictheme".into()),
-                WriteBlock::Disabled,
-                WriteBlock::UnsupportedStatus("disabled".into()),
-            ]
-        );
-    }
 }

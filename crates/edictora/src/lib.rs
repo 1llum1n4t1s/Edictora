@@ -10,6 +10,7 @@
 //! - [`dashboard`] — ダッシュボード操作（要素の特定・書き込み可否・1 操作ずつの実装）
 //! - [`redirect`] — MSIX パッケージ内から起動されたときの保存先リダイレクト（アプリ専用領域）の検出と案内
 //! - [`net`] — WinHTTP を FFI で直接使う HTTP クライアント（自動更新と、掲載画像の原本の取得が使う）
+//! - `cng` — Windows の CNG（ハッシュ・HMAC・乱数）の FFI（クレート内だけ。`update::hash` と `amo_api::jwt` が共有する）
 //! - [`update`] — Velopack でインストールされたときの更新の確認・ダウンロード・適用の起動（`edictora update` と `edictora-updater.exe`）
 //! - [`install`] — Velopack のフック（`--veloapp-*`）、ログオン時の自動更新・PATH の登録と、MCP サーバーの Claude Code・Codex への登録・解除（Toolport 経由の提供の判定を含む）
 //! - [`package`] — 拡張機能のパッケージ（ZIP・XPI）の manifest と名前の読み取り（新規作成の前の検査。CWS と AMO で共有）
@@ -30,6 +31,7 @@ pub mod cancel;
 pub mod cdp;
 pub mod chrome;
 pub mod cli;
+pub(crate) mod cng;
 pub mod config;
 pub mod cws_api;
 pub mod dashboard;

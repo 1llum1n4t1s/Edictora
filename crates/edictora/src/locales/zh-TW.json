@@ -679,6 +679,7 @@
   "amo.create_file_size_is_not_valid": "不是檔案、是空的或超過 200 MB：{path}",
   "amo.create_needs_categories": "附加元件 {addon}：建立時設定檔中的 categories 至少需要一項",
   "amo.create_needs_name_and_summary": "附加元件 {addon}：建立時需要有 name 的語言和有 summary 的語言",
+  "amo.create_needs_default_locale": "附加元件 {addon}：AMO 的預設語言預計為 {locale}，因此設定中的 {locale} 需要同時包含 name 和 summary",
   "amo.create_cannot_read_the_package": "無法讀取套件：{path}：{error}",
   "amo.create_manifest_has_no_gecko_id": "manifest.json 中沒有 gecko id（browser_specific_settings.gecko.id）：{path}",
   "amo.create_gecko_id_does_not_match": "manifest.json 中的 gecko id（{actual}）與 --item（{expected}）不一致",

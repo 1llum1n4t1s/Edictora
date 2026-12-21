@@ -11,7 +11,7 @@
 //!
 //! ダイジェストの入力は「幅（4 バイト BE）・高さ（4 バイト BE）・RGB の画素列（行を詰めたもの）」。
 
-use crate::update::hash::bytes_digests;
+use crate::update::hash::sha256_of_parts;
 
 /// 画素の上限（幅 x 高さ。ダッシュボードの規格の最大 1400x560 に対して十分余裕のある値で、展開のメモリを抑える）
 const MAX_PIXELS: u64 = 16_000_000;
@@ -31,13 +31,12 @@ pub struct Decoded {
 /// 画素のダイジェスト（大文字の 16 進 SHA-256）を求める。解釈できなければ理由（比較不能）
 pub fn pixel_digest(bytes: &[u8]) -> Result<String, String> {
     let image = decode(bytes)?;
-    let mut input = Vec::with_capacity(8 + image.pixels.len());
-    input.extend_from_slice(&image.width.to_be_bytes());
-    input.extend_from_slice(&image.height.to_be_bytes());
-    input.extend_from_slice(&image.pixels);
-    bytes_digests(&input)
-        .map(|d| d.sha256)
-        .map_err(|e| e.to_string())
+    sha256_of_parts(&[
+        &image.width.to_be_bytes(),
+        &image.height.to_be_bytes(),
+        &image.pixels,
+    ])
+    .map_err(|e| e.to_string())
 }
 
 /// 画素のダイジェスト（アルファあり版。大文字の 16 進 SHA-256）を求める。ストア アイコン専用。
@@ -65,9 +64,7 @@ pub fn pixel_digest_rgba(bytes: &[u8]) -> Result<String, String> {
             input.extend_from_slice(&[px[0], px[1], px[2], 255]);
         }
     }
-    bytes_digests(&input)
-        .map(|d| d.sha256)
-        .map_err(|e| e.to_string())
+    sha256_of_parts(&[&input]).map_err(|e| e.to_string())
 }
 
 /// フィルターを戻したままの画素（チャンネル数は 3 か 4）

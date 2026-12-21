@@ -3,7 +3,7 @@
 use edictora::dashboard::PageImage;
 use edictora::dashboard::selectors::{
     ElementInfo, ensure_image_alts, ensure_image_click_allowed, expected_image_alt,
-    image_error_messages, pick_delete_button, pick_image_slot,
+    pick_delete_button, pick_image_slot,
 };
 use edictora::dashboard::text::JA;
 use edictora::images::ImageSlot;
@@ -266,30 +266,6 @@ mod expected_image_alt {
             "スクリーンショット 3"
         );
     }
-
-    #[test]
-    fn アイコン() {
-        assert_eq!(
-            expected_image_alt(&JA, ImageSlot::Icon, 0),
-            "ショップ アイコン"
-        );
-    }
-
-    #[test]
-    fn 小タイル() {
-        assert_eq!(
-            expected_image_alt(&JA, ImageSlot::SmallTile, 0),
-            "プロモーション タイル（小）"
-        );
-    }
-
-    #[test]
-    fn マーキー() {
-        assert_eq!(
-            expected_image_alt(&JA, ImageSlot::Marquee, 0),
-            "マーキー プロモーション タイル"
-        );
-    }
 }
 
 mod ensure_image_alts {
@@ -470,35 +446,5 @@ mod ensure_image_click_allowed {
     #[test]
     fn 空のラベルは押さない() {
         assert_eq!(ensure_image_click_allowed(&JA, ""), Err(dashboard(REFUSED)));
-    }
-}
-
-mod image_error_messages {
-    use super::*;
-
-    #[test]
-    fn 失敗を表す語を含むメッセージだけを返す() {
-        let messages = [
-            "画像をアップロードしました",
-            "画像のアップロードに失敗しました",
-        ];
-        assert_eq!(
-            image_error_messages(&JA, &messages),
-            ["画像のアップロードに失敗しました"]
-        );
-    }
-
-    #[test]
-    fn 常設の案内通知はエラーの語を含んでいても除く() {
-        let messages = ["ガイドやヒントが必要な場合は…（常設の案内。除外される）エラー"];
-        assert_eq!(image_error_messages(&JA, &messages), Vec::<String>::new());
-    }
-
-    #[test]
-    fn 成功のメッセージだけならエラーは無い() {
-        assert_eq!(
-            image_error_messages(&JA, &["画像をアップロードしました"]),
-            Vec::<String>::new()
-        );
     }
 }

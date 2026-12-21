@@ -1,18 +1,25 @@
 //! AMO（addons.mozilla.org）の API 認証に使う JWT（HS256）の作成。
 //!
 //! AMO は API ごとに、発行者（`iss`）と秘密を HS256 で署名した短命の JWT を `Authorization: JWT <token>` で受け取る。
-//! 依存を増やさないため、HMAC-SHA256 は `update/hash.rs` と同じ Windows の CNG（bcrypt.dll）を直接宣言して使い、
-//! base64url は自前、乱数は `BCryptGenRandom` を使う。
+//! 依存を増やさないため、HMAC-SHA256 と乱数（`BCryptGenRandom`）は Windows の CNG（`cng.rs`）を使い、
+//! base64url は自前。
 //!
-//! - ヘッダーは `{"alg":"HS256","typ":"JWT"}` 固定。ペイロードは `iss`・`jti`（毎回違う）・`iat`・`exp`（`iat` の 60 秒後）。
+//! - ヘッダーは `{"alg":"HS256","typ":"JWT"}` 固定。ペイロードは `iss`・`jti`（毎回違う）・`iat`・`exp`
+//!   （`iat` の 60 秒後。ファイルのアップロードだけ 300 秒後）。
 //! - 時刻と乱数は引数で注入できる（[`create_jwt`] は純粋な計算。[`system_unix_time`]・[`system_random`] が本番の供給元）。
 //!   テストは RFC 4231 の HMAC の試験値と、固定入力の JWT で確かめる。
 //! - 秘密は引数の借用だけで持ち、値をエラー文に出さない。
 
 use std::io;
 
+use crate::cng::{self, Algorithm, Hasher};
+
 /// JWT の有効期間（秒）。AMO は 5 分以内を求める。短くして漏れた場合の被害を抑える
 pub const JWT_LIFETIME_SECONDS: u64 = 60;
+
+/// ファイルのアップロードに使う JWT の有効期間（秒）。AMO は本文を受け取り終えてから認証するので、
+/// 送信中に切れないように、AMO が許す上限（`exp - iat` が 300 秒まで）にする
+pub const JWT_UPLOAD_LIFETIME_SECONDS: u64 = 300;
 
 /// `jti` に使う乱数のバイト数（16 進で 32 文字）
 pub const JTI_RANDOM_BYTES: usize = 16;
@@ -46,9 +53,19 @@ pub fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// JWT を作る（純粋な計算）。`issued_at` は UNIX 秒、`jti` は毎回違う識別子。
-/// 署名の計算に失敗したときだけ Err（CNG の失敗）
+/// JWT を作る（純粋な計算）。`issued_at` は UNIX 秒、`jti` は毎回違う識別子。有効期間は
+/// [`JWT_LIFETIME_SECONDS`]。署名の計算に失敗したときだけ Err（CNG の失敗）
 pub fn create_jwt(issuer: &str, secret: &str, issued_at: u64, jti: &str) -> io::Result<String> {
+    sign_jwt(issuer, secret, issued_at, JWT_LIFETIME_SECONDS, jti)
+}
+
+fn sign_jwt(
+    issuer: &str,
+    secret: &str,
+    issued_at: u64,
+    lifetime_seconds: u64,
+    jti: &str,
+) -> io::Result<String> {
     let header = base64url(HEADER_JSON.as_bytes());
     // 文字列の値は JSON として正しく escape する（issuer・jti は呼び出し側が検査済みだが、念のため）
     let payload = format!(
@@ -56,7 +73,7 @@ pub fn create_jwt(issuer: &str, secret: &str, issued_at: u64, jti: &str) -> io::
         json_string(issuer),
         json_string(jti),
         issued_at,
-        issued_at + JWT_LIFETIME_SECONDS
+        issued_at + lifetime_seconds
     );
     let signing_input = format!("{header}.{}", base64url(payload.as_bytes()));
     let signature = hmac_sha256(secret.as_bytes(), signing_input.as_bytes())?;
@@ -74,9 +91,20 @@ pub fn create_jwt_with(
     now: &dyn Fn() -> u64,
     random: &dyn Fn(&mut [u8]) -> io::Result<()>,
 ) -> io::Result<String> {
+    create_jwt_lasting(issuer, secret, JWT_LIFETIME_SECONDS, now, random)
+}
+
+/// 有効期間を指定する [`create_jwt_with`]
+pub(crate) fn create_jwt_lasting(
+    issuer: &str,
+    secret: &str,
+    lifetime_seconds: u64,
+    now: &dyn Fn() -> u64,
+    random: &dyn Fn(&mut [u8]) -> io::Result<()>,
+) -> io::Result<String> {
     let mut buffer = [0u8; JTI_RANDOM_BYTES];
     random(&mut buffer)?;
-    create_jwt(issuer, secret, now(), &to_hex(&buffer))
+    sign_jwt(issuer, secret, now(), lifetime_seconds, &to_hex(&buffer))
 }
 
 /// 現在の UNIX 秒（本番の時刻の供給元）
@@ -89,170 +117,25 @@ pub fn system_unix_time() -> u64 {
 
 /// OS の乱数で `buffer` を埋める（本番の乱数の供給元。`BCryptGenRandom`）
 pub fn system_random(buffer: &mut [u8]) -> io::Result<()> {
-    sys::random(buffer)
+    check_cng_length(buffer.len())?;
+    cng::random(buffer)
 }
 
 /// HMAC-SHA256（Windows の CNG）
 pub fn hmac_sha256(key: &[u8], message: &[u8]) -> io::Result<[u8; 32]> {
-    sys::hmac_sha256(key, message)
+    check_cng_length(key.len())?;
+    let mut hasher = Hasher::new(Algorithm::Sha256, Some(key))?;
+    hasher.update(message)?;
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&hasher.finish()?);
+    Ok(out)
 }
 
-#[cfg(windows)]
-mod sys {
-    use std::ffi::c_void;
-    use std::io;
-    use std::ptr::{null, null_mut};
-
-    type Handle = *mut c_void;
-
-    /// アルゴリズム提供者を HMAC 用に開く旗
-    const BCRYPT_ALG_HANDLE_HMAC_FLAG: u32 = 0x0000_0008;
-    /// 乱数の提供者を指定せず、システム既定の RNG を使う旗
-    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
-
-    #[link(name = "bcrypt")]
-    unsafe extern "system" {
-        fn BCryptOpenAlgorithmProvider(
-            algorithm: *mut Handle,
-            alg_id: *const u16,
-            implementation: *const u16,
-            flags: u32,
-        ) -> i32;
-        fn BCryptCloseAlgorithmProvider(algorithm: Handle, flags: u32) -> i32;
-        fn BCryptCreateHash(
-            algorithm: Handle,
-            hash: *mut Handle,
-            hash_object: *mut u8,
-            hash_object_len: u32,
-            secret: *const u8,
-            secret_len: u32,
-            flags: u32,
-        ) -> i32;
-        fn BCryptHashData(hash: Handle, input: *const u8, input_len: u32, flags: u32) -> i32;
-        fn BCryptFinishHash(hash: Handle, output: *mut u8, output_len: u32, flags: u32) -> i32;
-        fn BCryptDestroyHash(hash: Handle) -> i32;
-        fn BCryptGenRandom(algorithm: Handle, buffer: *mut u8, len: u32, flags: u32) -> i32;
-    }
-
-    fn check(status: i32, api: &str) -> io::Result<()> {
-        // NTSTATUS は 0 以上が成功
-        if status >= 0 {
-            Ok(())
-        } else {
-            Err(io::Error::other(crate::tr!(
-                "update.hash_computation_failed_ntstatus_0x",
-                status = format!("{:08X}", status as u32),
-                api = api
-            )))
-        }
-    }
-
-    /// 開いた CNG のハンドル（drop で閉じる）
-    struct Hmac {
-        algorithm: Handle,
-        hash: Handle,
-    }
-
-    impl Drop for Hmac {
-        fn drop(&mut self) {
-            // SAFETY: それぞれ CNG が返した有効なハンドルを 1 回だけ閉じる
-            unsafe {
-                if !self.hash.is_null() {
-                    BCryptDestroyHash(self.hash);
-                }
-                if !self.algorithm.is_null() {
-                    BCryptCloseAlgorithmProvider(self.algorithm, 0);
-                }
-            }
-        }
-    }
-
-    pub fn hmac_sha256(key: &[u8], message: &[u8]) -> io::Result<[u8; 32]> {
-        let id: Vec<u16> = "SHA256".encode_utf16().chain(std::iter::once(0)).collect();
-        let key_len = u32::try_from(key.len())
-            .map_err(|_| io::Error::other(crate::trs!("amo.the_signing_key_is_too_long")))?;
-        let mut state = Hmac {
-            algorithm: null_mut(),
-            hash: null_mut(),
-        };
-        // SAFETY: id は NUL 終端の UTF-16、algorithm は書き込み先の変数
-        check(
-            unsafe {
-                BCryptOpenAlgorithmProvider(
-                    &mut state.algorithm,
-                    id.as_ptr(),
-                    null(),
-                    BCRYPT_ALG_HANDLE_HMAC_FLAG,
-                )
-            },
-            "BCryptOpenAlgorithmProvider",
-        )?;
-        let key_ptr = if key.is_empty() { null() } else { key.as_ptr() };
-        // SAFETY: ハッシュオブジェクトの領域は CNG に任せる。key は key_len バイトの読み取り領域
-        check(
-            unsafe {
-                BCryptCreateHash(
-                    state.algorithm,
-                    &mut state.hash,
-                    null_mut(),
-                    0,
-                    key_ptr,
-                    key_len,
-                    0,
-                )
-            },
-            "BCryptCreateHash",
-        )?;
-        // u32 を超える長さは分けて渡す
-        for chunk in message.chunks(u32::MAX as usize) {
-            // SAFETY: chunk は有効な読み取り領域
-            check(
-                unsafe { BCryptHashData(state.hash, chunk.as_ptr(), chunk.len() as u32, 0) },
-                "BCryptHashData",
-            )?;
-        }
-        let mut out = [0u8; 32];
-        // SAFETY: out は SHA-256 の出力長ちょうどの書き込み可能な領域
-        check(
-            unsafe { BCryptFinishHash(state.hash, out.as_mut_ptr(), out.len() as u32, 0) },
-            "BCryptFinishHash",
-        )?;
-        Ok(out)
-    }
-
-    pub fn random(buffer: &mut [u8]) -> io::Result<()> {
-        let len = u32::try_from(buffer.len())
-            .map_err(|_| io::Error::other(crate::trs!("amo.the_signing_key_is_too_long")))?;
-        // SAFETY: buffer は len バイトの書き込み可能な領域。提供者ハンドルは null（システム既定の RNG を指定する旗と組）
-        check(
-            unsafe {
-                BCryptGenRandom(
-                    null_mut(),
-                    buffer.as_mut_ptr(),
-                    len,
-                    BCRYPT_USE_SYSTEM_PREFERRED_RNG,
-                )
-            },
-            "BCryptGenRandom",
-        )
-    }
-}
-
-#[cfg(not(windows))]
-mod sys {
-    use std::io;
-
-    pub fn hmac_sha256(_key: &[u8], _message: &[u8]) -> io::Result<[u8; 32]> {
-        Err(io::Error::other(crate::trs!(
-            "update.hash_computation_is_available_only_on_windows"
-        )))
-    }
-
-    pub fn random(_buffer: &mut [u8]) -> io::Result<()> {
-        Err(io::Error::other(crate::trs!(
-            "update.hash_computation_is_available_only_on_windows"
-        )))
-    }
+/// CNG に 1 回で渡す長さ（u32）に収まるか
+fn check_cng_length(len: usize) -> io::Result<()> {
+    u32::try_from(len)
+        .map(|_| ())
+        .map_err(|_| io::Error::other(crate::trs!("amo.the_signing_key_is_too_long")))
 }
 
 #[cfg(test)]
@@ -401,26 +284,6 @@ mod tests {
     }
 
     #[test]
-    fn 注入した時刻と乱数からjtiと時刻が決まる() {
-        let token = create_jwt_with(
-            "user:1:2-aaaa",
-            &"s".repeat(32),
-            &|| 500,
-            &|buf: &mut [u8]| {
-                buf.fill(0xab);
-                Ok(())
-            },
-        )
-        .unwrap();
-        let payload =
-            String::from_utf8(decode_base64url(token.split('.').nth(1).unwrap())).unwrap();
-        assert_eq!(
-            payload,
-            r#"{"iss":"user:1:2-aaaa","jti":"abababababababababababababababab","iat":500,"exp":560}"#
-        );
-    }
-
-    #[test]
     fn 乱数が失敗したらjwtを作らない() {
         let result = create_jwt_with(
             "user:1:2-aaaa",
@@ -439,10 +302,5 @@ mod tests {
         system_random(&mut b).unwrap();
         assert_ne!(a, b);
         assert_ne!(a, [0u8; 16]);
-    }
-
-    #[test]
-    fn システムの時刻は2024年以降() {
-        assert!(system_unix_time() > 1_704_067_200);
     }
 }

@@ -8,9 +8,10 @@
 //! 利用者の通常のターミナルからは「無い」ように見える。
 //!
 //! 方針:
-//! - 実際の置き場所は、パスを開いて `GetFinalPathNameByHandleW` で得た最終パスで知る（仮想化は開いたハンドルの
-//!   最終パスに現れる。2026-11-15 に Claude デスクトップの Bash から実測済み）。
-//! - 「リダイレクトされているか」の判定はパス文字列だけの純粋関数（[`detect_redirect`]）に分け、テストで固める。
+//! - 実際の置き場所は、パスを開いて得た最終パス（`std::fs::canonicalize`。Windows では
+//!   `GetFinalPathNameByHandleW`）で知る（仮想化は開いたハンドルの最終パスに現れる。
+//!   2026-11-15 に Claude デスクトップの Bash から実測済み）。
+//! - 「リダイレクトされているか」の判定はパス文字列だけの純粋関数（[`detect_redirect`]）に分ける。
 //! - 見つかったら警告するだけで、自動で読み込み直したり移したりしない（利用者のデータなので勝手に動かさない）。
 //! - 設定が無いときは、専用領域側の候補を読み取りだけで探して案内する（[`find_package_configs`]）。
 //! - パッケージ内から本物の場所へ確実にフォルダーを作る手段は無い（子プロセスもパッケージの仮想化を受ける）。
@@ -79,118 +80,24 @@ pub fn detect_redirect(requested: &Path, resolved: &Path) -> Option<PathBuf> {
     )))
 }
 
-// ───────── 実パスの解決（Windows API） ─────────
+// ───────── 実パスの解決 ─────────
 
 /// 既存のファイル・フォルダーを開き、最終パス（`\\?\` を外したもの）を返す。
 /// 存在しない・開けない場合や Windows 以外では `None`。読み取りのみで、何も作らない・変えない
 pub fn resolve_final_path(path: &Path) -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        win::final_path(path)
+    if !cfg!(windows) {
+        return None;
     }
-    #[cfg(not(windows))]
-    {
-        let _ = path;
-        None
-    }
+    let resolved = std::fs::canonicalize(path).ok()?;
+    Some(PathBuf::from(strip_verbatim_prefix(
+        &resolved.to_string_lossy(),
+    )))
 }
 
 /// `path` がアプリ専用領域へリダイレクトされていれば、その実際のパスを返す
 pub fn find_redirect(path: &Path) -> Option<PathBuf> {
     let resolved = resolve_final_path(path)?;
     detect_redirect(path, &resolved)
-}
-
-#[cfg(windows)]
-mod win {
-    use std::ffi::c_void;
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
-    use std::path::{Path, PathBuf};
-
-    use super::strip_verbatim_prefix;
-
-    type Handle = *mut c_void;
-    const INVALID_HANDLE_VALUE: Handle = -1isize as Handle;
-    /// 属性・パスの取得だけで足りるので読み書きの権限は要らない
-    const NO_ACCESS: u32 = 0;
-    /// 他のプロセスの読み書き・削除を妨げない
-    const FILE_SHARE_ALL: u32 = 0x1 | 0x2 | 0x4;
-    const OPEN_EXISTING: u32 = 3;
-    /// フォルダーを開くのに必要
-    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    /// 正規化したパス（ボリューム名は DOS 形式）
-    const FILE_NAME_NORMALIZED: u32 = 0;
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn CreateFileW(
-            file_name: *const u16,
-            desired_access: u32,
-            share_mode: u32,
-            security_attributes: *mut c_void,
-            creation_disposition: u32,
-            flags_and_attributes: u32,
-            template_file: Handle,
-        ) -> Handle;
-        fn GetFinalPathNameByHandleW(
-            file: Handle,
-            file_path: *mut u16,
-            file_path_len: u32,
-            flags: u32,
-        ) -> u32;
-        fn CloseHandle(handle: Handle) -> i32;
-    }
-
-    pub fn final_path(path: &Path) -> Option<PathBuf> {
-        let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
-        if wide.contains(&0) {
-            return None;
-        }
-        wide.push(0);
-        // SAFETY: wide は NUL 終端の UTF-16。戻りのハンドルは下で必ず閉じる
-        let handle = unsafe {
-            CreateFileW(
-                wide.as_ptr(),
-                NO_ACCESS,
-                FILE_SHARE_ALL,
-                std::ptr::null_mut(),
-                OPEN_EXISTING,
-                FILE_FLAG_BACKUP_SEMANTICS,
-                std::ptr::null_mut(),
-            )
-        };
-        if handle == INVALID_HANDLE_VALUE || handle.is_null() {
-            return None;
-        }
-        let mut buffer = vec![0u16; 1024];
-        let mut result = None;
-        // 長さが足りないときは、戻り値（必要な長さ）で 1 回だけ取り直す
-        for _ in 0..2 {
-            // SAFETY: buffer は書き込み可能な buffer.len() 個の u16
-            let n = unsafe {
-                GetFinalPathNameByHandleW(
-                    handle,
-                    buffer.as_mut_ptr(),
-                    buffer.len() as u32,
-                    FILE_NAME_NORMALIZED,
-                )
-            } as usize;
-            if n == 0 {
-                break;
-            }
-            if n < buffer.len() {
-                let text = std::ffi::OsString::from_wide(&buffer[..n]);
-                result = Some(PathBuf::from(strip_verbatim_prefix(
-                    &text.to_string_lossy(),
-                )));
-                break;
-            }
-            buffer = vec![0u16; n + 1];
-        }
-        // SAFETY: CreateFileW が返した有効なハンドル
-        unsafe { CloseHandle(handle) };
-        result
-    }
 }
 
 // ───────── 見つからないときの候補 ─────────

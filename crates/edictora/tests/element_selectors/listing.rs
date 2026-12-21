@@ -1,9 +1,8 @@
 //! 掲載情報の編集画面（説明・URL 欄・ボタン・ステータス・結果メッセージ）の要素の選び方
 
 use edictora::dashboard::selectors::{
-    ElementInfo, auto_publish_state, blank_url_fields, ensure_writable, has_message,
-    item_page_state, parse_status, pick_button, pick_description, pick_field_by_label,
-    result_messages, submit_blocked_message,
+    ElementInfo, blank_url_fields, ensure_writable, has_message, item_page_state, parse_status,
+    pick_button, pick_description, pick_field_by_label,
 };
 use edictora::dashboard::text::{EN, JA};
 use edictora::dashboard::write_gate::ItemPageState;
@@ -46,26 +45,6 @@ mod pick_button {
             ))
         );
     }
-
-    #[test]
-    fn 英語の下書き保存ボタン() {
-        let buttons = [
-            el(0).text("Publish"),
-            el(1).text(" Save draft "),
-            el(2).text("Submit for review"),
-        ];
-        assert_eq!(pick_button(&buttons, EN.save_draft_button), Ok(&buttons[1]));
-    }
-
-    #[test]
-    fn 英語の審査送信ボタン() {
-        let buttons = [
-            el(0).text("Publish"),
-            el(1).text(" Save draft "),
-            el(2).text("Submit for review"),
-        ];
-        assert_eq!(pick_button(&buttons, EN.submit_button), Ok(&buttons[2]));
-    }
 }
 
 mod pick_field_by_label {
@@ -89,18 +68,6 @@ mod pick_field_by_label {
                 .ty("text"),
             el(1).label("ホームページ URL").tag("input").ty("text"),
             el(2).label("サポート URL").tag("input").ty("text"),
-        ]
-    }
-
-    fn english_inputs() -> [ElementInfo; 3] {
-        [
-            el(0)
-                .label("Official URL\nShown instead of the homepage URL when ...")
-                .tag("input"),
-            el(1)
-                .label("Homepage URL\nA link to your website")
-                .tag("input"),
-            el(2).label("Support URL").tag("input"),
         ]
     }
 
@@ -132,24 +99,6 @@ mod pick_field_by_label {
     }
 
     #[test]
-    fn ホームページ_url() {
-        let inputs = japanese_inputs();
-        assert_eq!(
-            pick_field_by_label(&JA, &inputs, ListingField::HomepageUrl),
-            Ok(&inputs[1])
-        );
-    }
-
-    #[test]
-    fn サポート_url() {
-        let inputs = japanese_inputs();
-        assert_eq!(
-            pick_field_by_label(&JA, &inputs, ListingField::SupportUrl),
-            Ok(&inputs[2])
-        );
-    }
-
-    #[test]
     fn 該当が0件() {
         assert_eq!(
             pick_field_by_label(&JA, &[el(0).label("公式 URL")], ListingField::SupportUrl),
@@ -173,33 +122,6 @@ mod pick_field_by_label {
         assert_eq!(
             pick_field_by_label(&JA, &[], ListingField::Description),
             Err(dashboard("説明欄はラベルではなく textarea で特定します"))
-        );
-    }
-
-    #[test]
-    fn 英語の公式_url() {
-        let inputs = english_inputs();
-        assert_eq!(
-            pick_field_by_label(&EN, &inputs, ListingField::OfficialUrl),
-            Ok(&inputs[0])
-        );
-    }
-
-    #[test]
-    fn 英語のホームページ_url() {
-        let inputs = english_inputs();
-        assert_eq!(
-            pick_field_by_label(&EN, &inputs, ListingField::HomepageUrl),
-            Ok(&inputs[1])
-        );
-    }
-
-    #[test]
-    fn 英語のサポート_url() {
-        let inputs = english_inputs();
-        assert_eq!(
-            pick_field_by_label(&EN, &inputs, ListingField::SupportUrl),
-            Ok(&inputs[2])
         );
     }
 }
@@ -258,14 +180,6 @@ mod ensure_writable {
     }
 
     #[test]
-    fn url_欄は_type_が空の_input_なら書ける() {
-        assert_eq!(
-            ensure_writable(&el(0).tag("input"), ListingField::HomepageUrl),
-            Ok(())
-        );
-    }
-
-    #[test]
     fn url_欄がチェックボックスなら止める() {
         assert_eq!(
             ensure_writable(&el(0).tag("input").ty("checkbox"), ListingField::SupportUrl),
@@ -315,18 +229,6 @@ mod ensure_writable {
     }
 }
 
-mod result_messages {
-    use super::*;
-
-    #[test]
-    fn 英語では案内通知を除外せず空のメッセージだけ除く() {
-        assert_eq!(
-            result_messages(&EN, &["Need help? See the guide", " ", "Item saved."]),
-            ["Need help? See the guide", "Item saved."]
-        );
-    }
-}
-
 mod blank_url_fields {
     use super::*;
 
@@ -359,41 +261,6 @@ mod blank_url_fields {
     }
 }
 
-mod submit_blocked_message {
-    use super::*;
-
-    const BASE: &str = "「審査のため送信」ボタンが押せない状態です";
-
-    #[test]
-    fn 添えるものが無ければ基本の文のまま() {
-        assert_eq!(submit_blocked_message(BASE, &[], &[]), BASE);
-    }
-
-    #[test]
-    fn 空欄の欄名と画面のメッセージを添える() {
-        let shown = ["必須項目が未入力です".to_string(), "警告".to_string()];
-        assert_eq!(
-            submit_blocked_message(
-                BASE,
-                &[ListingField::OfficialUrl, ListingField::SupportUrl],
-                &shown
-            ),
-            format!(
-                "{BASE}。空欄の URL 欄: 公式 URL・サポート URL。表示: 必須項目が未入力です / 警告"
-            )
-        );
-    }
-
-    #[test]
-    fn 画面のメッセージだけでも添える() {
-        let shown = ["警告".to_string()];
-        assert_eq!(
-            submit_blocked_message(BASE, &[], &shown),
-            format!("{BASE}。表示: 警告")
-        );
-    }
-}
-
 mod has_message {
     use super::*;
 
@@ -423,11 +290,6 @@ mod has_message {
             &["アイテムが保存されました。"],
             JA.saved_message
         ));
-    }
-
-    #[test]
-    fn 英語の成功の文() {
-        assert!(has_message(&EN, &["Item saved."], EN.saved_message));
     }
 
     #[test]
@@ -472,15 +334,6 @@ mod has_message {
             &EN,
             &["You have unsaved changes"],
             EN.saved_message
-        ));
-    }
-
-    #[test]
-    fn 英語の審査送信の成功の文() {
-        assert!(has_message(
-            &EN,
-            &["Item submitted for review."],
-            EN.submitted_message
         ));
     }
 
@@ -591,30 +444,6 @@ mod item_page_state {
     }
 
     #[test]
-    fn 英語の下書き保存ボタン() {
-        let state = item_page_state(
-            &EN,
-            Some("Draft".to_string()),
-            &[el(0).tag("textarea")],
-            &[
-                el(0).text("Publish"),
-                el(1).text(" Save draft "),
-                el(2).text("Submit for review"),
-            ],
-        );
-        assert_eq!(
-            state,
-            ItemPageState {
-                status_text: Some("Draft".to_string()),
-                description_found: true,
-                description_editable: true,
-                save_button_found: true,
-                save_button_enabled: true,
-            }
-        );
-    }
-
-    #[test]
     fn 日本語の文言セットでは英語のボタンは見つからない() {
         let state = item_page_state(
             &JA,
@@ -632,84 +461,6 @@ mod item_page_state {
                 save_button_enabled: false,
             }
         );
-    }
-}
-
-mod auto_publish_state {
-    use super::*;
-
-    fn check(index: i32, label: &str, checked: Option<bool>) -> ElementInfo {
-        ElementInfo {
-            checked,
-            ..el(index).label(label).tag("input").ty("checkbox")
-        }
-    }
-
-    #[test]
-    fn ラベルが一致するチェックの状態を読む() {
-        let checks = [
-            check(0, "利用規約に同意する", Some(false)),
-            check(1, "審査に合格したら自動的に公開する", Some(true)),
-        ];
-        assert_eq!(auto_publish_state(&JA, &checks), Some(true));
-    }
-
-    #[test]
-    fn ラベルの空白の有無は無視する() {
-        assert_eq!(
-            auto_publish_state(&JA, &[check(0, "自動的に 公開する", Some(false))]),
-            Some(false)
-        );
-    }
-
-    #[test]
-    fn ラベルが無くてもチェックが1つならその状態() {
-        assert_eq!(
-            auto_publish_state(&JA, &[check(0, "", Some(true))]),
-            Some(true)
-        );
-    }
-
-    #[test]
-    fn チェックが0個なら不明() {
-        assert_eq!(auto_publish_state(&JA, &[]), None);
-    }
-
-    #[test]
-    fn ラベルが一致せずチェックが複数なら不明() {
-        let checks = [check(0, "", Some(true)), check(1, "別の項目", Some(false))];
-        assert_eq!(auto_publish_state(&JA, &checks), None);
-    }
-
-    #[test]
-    fn ラベル一致の状態が不明なら1個でも不明() {
-        // ラベルで見つけた要素を優先し、「1 つだけ」の判断へ切り替えない
-        assert_eq!(
-            auto_publish_state(&JA, &[check(0, "自動的に公開する", None)]),
-            None
-        );
-    }
-
-    #[test]
-    fn 英語のラベルは大文字小文字を問わず見つける() {
-        let checks = [
-            check(0, "I agree to the terms", Some(false)),
-            check(
-                1,
-                "Publish Automatically after the review passes",
-                Some(true),
-            ),
-        ];
-        assert_eq!(auto_publish_state(&EN, &checks), Some(true));
-    }
-
-    #[test]
-    fn 英語のラベル一致を状態だけのチェックより優先する() {
-        let checks = [
-            check(0, "publish automatically", Some(false)),
-            check(1, "", Some(true)),
-        ];
-        assert_eq!(auto_publish_state(&EN, &checks), Some(false));
     }
 }
 

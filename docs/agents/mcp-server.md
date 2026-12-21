@@ -10,5 +10,5 @@
 - push / submit（と API の書き込み）は `confirm: true` が無ければ書かず、`destructiveHint` を付ける。終了コード 3 は `isError: false`。
 - 呼び出しは作業スレッド 1 本で順に実行し、`notifications/cancelled` で中断する。標準出力には JSON-RPC 以外を書かない。
 - **実行中ロックはサーバーの生存期間中ずっと共有で持つ**（`main.rs`）。プロファイルのロック（排他）は `CliApp::run` がツールの実行中だけ持つ。
-- 説明文には英語の検索語（Chrome Web Store・Firefox add-ons・AMO・store listing・description）を入れ、ASCII だけにする（テストで固定）。
+- 説明文には英語の検索語（Chrome Web Store・Firefox add-ons・AMO・store listing・description）を入れ、ASCII だけにする。
 - **Setup 版はフックで Claude Code・Codex へ自動登録・解除する**（`install/connect.rs`）。公式 CLI の `.exe` だけを時間制限つきで呼ぶ、既に自分を指す登録は触らない、解除は自分の exe を指す登録だけ、Portable 版は登録しない。テストはスタブ。

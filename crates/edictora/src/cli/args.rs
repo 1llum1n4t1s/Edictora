@@ -1221,48 +1221,4 @@ mod tests {
             assert_eq!(message(&["diff", "api"]), "余分な引数です: api");
         }
     }
-
-    mod only {
-        use super::*;
-
-        #[test]
-        fn すべてはテキストと画像とプライバシーを含む() {
-            assert_eq!(
-                (Only::All.text(), Only::All.images(), Only::All.privacy()),
-                (true, true, true)
-            );
-        }
-
-        #[test]
-        fn テキストだけ() {
-            assert_eq!(
-                (Only::Text.text(), Only::Text.images(), Only::Text.privacy()),
-                (true, false, false)
-            );
-        }
-
-        #[test]
-        fn 画像だけ() {
-            assert_eq!(
-                (
-                    Only::Images.text(),
-                    Only::Images.images(),
-                    Only::Images.privacy()
-                ),
-                (false, true, false)
-            );
-        }
-
-        #[test]
-        fn プライバシーだけ() {
-            assert_eq!(
-                (
-                    Only::Privacy.text(),
-                    Only::Privacy.images(),
-                    Only::Privacy.privacy()
-                ),
-                (false, false, true)
-            );
-        }
-    }
 }

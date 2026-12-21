@@ -20,7 +20,7 @@ Firefox アドオン（addons.mozilla.org = AMO）の掲載情報を、各リポ
 | ファイル | 責務 |
 |---|---|
 | `amo_api/endpoints.rs` | 接続先（本番の固定値と 127.0.0.1 の 2 通りだけ）・画像の原本の接続先（`image_target`。固定ホストの https だけ） |
-| `amo_api/auth.rs` / `jwt.rs` | 環境変数の検査と JWT の作成（要求ごとに新しい `jti`、有効期限は短く） |
+| `amo_api/auth.rs` / `jwt.rs` | 環境変数の検査と JWT の作成（要求ごとに新しい `jti`。有効期間は 60 秒で、ファイルのアップロード（`POST addons/upload/` とソースの `PATCH`）だけ 300 秒。AMO は本文を受け取り終えてから認証し、`exp - iat` は 300 秒までなので、305 秒を超える送信は失敗しうる。実 API では未確認） |
 | `amo_api/client.rs` | `AmoClient`（JWT 付きの GET / 書き込み、JWT なしの画像取得）。GET・書き込みの通信失敗の分類は `cws_api::send_api` を使う |
 | `amo/snapshot.rs` | `GET addons/addon/<id>/` と `eula_policy/` の応答の解釈 |
 | `amo/expected.rs` | 設定から期待値（正本ファイルの読み出しを含む）を作る |
