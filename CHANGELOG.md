@@ -4,8 +4,15 @@ Edictoraの利用者に影響する変更を記録します。1.0.5 以前は、
 
 ## Unreleased
 
+### 追加
+
+- 拡張機能のパッケージから Chrome Web Store の新しいアイテム（下書き）を作る `edictora create --package <zip> --yes` を追加しました。作ったアイテムの ID と次の手順を表示します（設定ファイルの書き換えと審査送信はしません）。下書きは削除できないので、同じ名前のアイテムがあるときと上限に達しているときは作らずに終了コード 4、作成できたか確かめられないときは終了コード 6 で止まります（6 のときは再実行せず、ダッシュボードの一覧で確かめてください）。日本語表示のダッシュボードだけに対応し、MCP のツールはありません。作成が成功するところまでは、まだ実際の画面で確かめていません
+- Firefox アドオンを新しく登録する `edictora amo create --item <guid> --package <file> --license <slug> [--source <archive>] --yes` を追加しました。最初のバージョンを審査へ送り、続けて `amoAddons[]` の掲載情報を書き込みます。同じ GUID のアドオンがあれば何も送らず終了コード 4、結果不明・一部だけ反映された可能性は終了コード 6 です（`amo pull` で確かめてください）。MCP のツールはありません。実際の AMO API ではまだ確かめていません
+- 設定に任意の `items[].language`（`_locales` の無いアイテムの「言語」欄。`ja`・`en_US` など）と `items[].visibility`（「配布」タブの公開設定。`public` か `unlisted`）を足しました。`pull` / `diff` / `push` の対象になり、公開設定だけに絞る `--only distribution`（MCP は `only`）も使えます。書き換えは日本語表示のダッシュボードだけに対応します
+
 ### 変更
 
+- `amo push` で、公開済みに加えて、審査待ち（`nominated`）と未完成（`incomplete`）のアドオンにも書き込めるようにしました
 - アプリアイコンを新しくし、`edictora.exe`・`edictora-updater.exe` とインストーラー（Setup）にも付けました
 
 ## 1.0.26 - 2026-12-19

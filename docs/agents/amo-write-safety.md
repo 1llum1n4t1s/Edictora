@@ -17,13 +17,7 @@
 
 ## 新規作成（`amo create`）
 
-- `--item` は GUID（波括弧付きの UUID か `name@domain`）がちょうど 1 件、`--package`・`--license`・`--yes` が必須。`--locale` は使えない。設定は `addon` がその GUID と一致するエントリを使い、設定ファイルは書き換えない。
-- 通信の前に（終了コード 2）確かめる: GUID の形／`categories` が 1 つ以上、`name` を持つロケールと `summary` を持つロケールがある／パッケージが ZIP で 200,000,000 バイト以下／manifest の gecko id が `--item` と完全一致／`--license` は `[A-Za-z0-9.+-]` の 1〜64 字／`--source` は `.zip`・`.tar.gz`・`.tgz`・`.tar.bz2` で 200 MB 以下。
-- 手順: (1) `GET addons/addon/<guid>/`（404 なら続行、200 なら何も送らず 4、それ以外は 1） (2) `POST addons/upload/`（`channel=listed`） (3) 検証の完了待ち（3 秒おき、300 秒まで。`valid` でなければ 1） (4) `POST addons/addon/`（`name`・`summary`・`categories`・`version{upload, license}` だけ。`amo/patch.rs` の許可リストで最後に検査） (5) 応答の `guid` が一致することを確かめて表示 (6) `--source` があれば `PATCH addons/addon/<guid>/versions/v<version>/` (7) `push` と同じ掲載情報の書き込みと読み直し。
-- 手順 1〜4 の失敗は 1（4xx を含む）。**例外として、手順 2 のアップロードは、送った後の切断・時間切れ・5xx でも 1**（使われないアップロードはアドオンにならず、実行し直しても安全）。
-- 手順 4 の 5xx・切断・時間切れ・送信後の中断と、手順 5 以降のすべての失敗は 6（`push` の 1・4 も「一部だけ反映」として 6）。手順 4 を送る前の中断は 130。
-- 6 のときは、まず `amo pull --item <guid>` で確かめる。アドオンがあれば `amo push --item <guid> --yes`（ソースは Developer Hub で添付）、無ければ `amo create` の再実行は安全。
-- `PUT` は使わない（既存の GUID だと新しいバージョンが公開されうる）。既存のアドオンへのバージョン追加はしない。
+同じ GUID のアドオンがあれば何も送らず 4。作成の要求（`POST addons/addon/`）より前の失敗は 1、作成の要求の結果不明とその後の失敗は 6。引数・手順・復旧方法は [Firefox アドオンの新規作成](amo-create.md)。
 
 ## 終了コード
 
