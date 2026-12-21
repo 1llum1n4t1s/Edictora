@@ -4,6 +4,10 @@ Edictoraの利用者に影響する変更を記録します。1.0.5 以前は、
 
 ## Unreleased
 
+### 変更
+
+- アプリアイコンを新しくし、`edictora.exe`・`edictora-updater.exe` とインストーラー（Setup）にも付けました
+
 ## 1.0.26 - 2026-12-19
 
 ### 修正

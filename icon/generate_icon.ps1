@@ -29,7 +29,9 @@ try {
             $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
             $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
             $graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
-            $graphics.DrawImage($sourceImage, 0, 0, $size, $size)
+            # マスターは余白 1.5%。32px 以下は余白ぶんを外へはみ出させて 0% にする。
+            $bleed = if ($size -le 32) { $size * 0.015 / 0.97 } else { 0 }
+            $graphics.DrawImage($sourceImage, [single](-$bleed), [single](-$bleed), [single]($size + 2 * $bleed), [single]($size + 2 * $bleed))
         }
         finally {
             $graphics.Dispose()

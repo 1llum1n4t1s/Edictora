@@ -486,13 +486,14 @@ Write-Host "== vpk pack + 署名: v$Version ($Runtime) ==" -ForegroundColor Cyan
 #   --signParallel 1 … 1 回の署名コマンドに渡すファイル数。{{file}} だけの単一ファイル用テンプレートでは
 #                      vpk 自身がこの指定を無視し、もともと 1 ファイルずつ順に呼ぶ (ログに "ignoring --signParallel")。
 #                      テンプレートを複数ファイル用に変えた場合でも直列のままにするため、明示して残す
-#   --icon           … exe のアイコンが未整備のため付けない (vpk 既定のアイコンになる)
+#   --icon           … Setup.exe などに icon/app.ico を使う (exe 自体への埋め込みは crates/edictora/build.rs)
 # VelopackApp の存在確認は、Rust の native exe では止まらないことを 1.2.161 で確かめたため --skipVeloAppCheck は付けない。
 $packArguments = @(
     'pack',
     '--packId', $PackId,
     '--packVersion', $Version,
     '--packTitle', $PackTitle,
+    '--icon', (Join-Path $RepoRoot 'icon\app.ico'),
     '--packAuthors', $PackAuthors,
     '--mainExe', $MainExeName,
     '--packDir', $PayloadDir,

@@ -5,6 +5,7 @@
 ```
 Cargo.toml / rust-toolchain.toml … ワークスペース（edition 2024・Rust は `rust-toolchain.toml` の channel・resolver 3）。版は [workspace.package] の version
 crates/edictora/
+├─ build.rs           … icon/app.ico を exe に埋め込む（`.res` を組み立ててリンクする。追加の crate なし）
 ├─ src/
 │  ├─ main.rs / lib.rs
 │  ├─ cdp/            … client.rs（CDP JSON-RPC・flatten sessionId・入出力スレッド）/ page.rs（評価・マウス・キー・遷移）
