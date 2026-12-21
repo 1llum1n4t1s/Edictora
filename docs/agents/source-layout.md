@@ -33,7 +33,8 @@ crates/edictora/
 │  ├─ app_paths.rs / error.rs / cancel.rs（Ctrl+C）/ util.rs
 └─ tests/             … 結合テスト（ブラウザ不要。CDP は 127.0.0.1 の偽サーバー）とフィクスチャ
 page-scripts/         … ページ内で評価する TypeScript（src/edictora.ts）→ Bun で dist/edictora.js を生成してコミット
-scripts/              … リリース用 PowerShell（release-local.ps1 / Sigilune.Common.ps1 / R2 配信）
+scripts/              … リリース用 PowerShell（release-local.ps1 / Sigilune.Common.ps1 / ReleasePolicy.Common.ps1（旧版清掃の対象選定と版の新旧の判定。副作用なし） / R2 配信）
 tests/R2Transfer/     … R2 転送スクリプトの検証（CI の ci.yml が Run.ps1 を実行）
+tests/ReleasePolicy/  … リリース判定の検証（同上。ネットワーク不要）
 .github/workflows/    … ci.yml（検査・テスト）/ codeql.yml / dependabot-auto-merge.yml（Dependabot PR の自動マージ）/ release.yml（署名付きリリース）
 ```
